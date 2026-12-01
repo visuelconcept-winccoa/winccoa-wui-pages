@@ -3,7 +3,7 @@
 
 # Changelog — @visuelconcept-winccoa/wui-fleet-core
 
-## 0.3.2 — unreleased
+## 0.3.2 — 2026-12-01
 
 - **A viewer's own bubbles** (winccoa-fra-msp-stma#400, `bubble-prefs.ts`): `loadPersonalBubbles` / `savePersonalBubble`
   keep, per atelier and machine, the offset and size of a bubble the viewer moved or resized outside edit mode, in their

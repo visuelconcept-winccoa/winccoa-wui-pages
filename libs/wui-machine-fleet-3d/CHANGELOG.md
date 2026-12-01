@@ -3,7 +3,7 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
-## 0.8.0 — unreleased
+## 0.8.0 — 2026-12-01
 
 Requires wui-fleet-core `^0.3.2`.
 
