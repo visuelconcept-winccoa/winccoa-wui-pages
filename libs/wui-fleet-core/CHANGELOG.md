@@ -3,6 +3,13 @@
 
 # Changelog — @visuelconcept-winccoa/wui-fleet-core
 
+## 0.3.3 — unreleased
+
+- **A non-producing period shorter than a second is no stop** (winccoa-fra-msp-stma#385, `engine.ts`: `STOP_FLOOR_MS`):
+  `nonProductionIntervals` leaves it out whatever the machine's minimum stop, and `shortStopIntervals` gives it with the
+  stops shorter than that minimum (drawn as production on a machine's Gantt). A state recorded for an instant at a
+  restart of `kpiCalc` made a stop of « 0 s » in the Pareto, the stop lists and the stop analysis.
+
 ## 0.3.2 — 2026-12-01
 
 - **A viewer's own bubbles** (winccoa-fra-msp-stma#400, `bubble-prefs.ts`): `loadPersonalBubbles` / `savePersonalBubble`

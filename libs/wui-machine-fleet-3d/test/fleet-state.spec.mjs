@@ -394,6 +394,26 @@ describe('stop causes sent to the controller (#375)', () => {
 });
 
 describe('recording the states', () => {
+  it('records nothing until every input followed has its value: no state of an instant at start (#385)', async () => {
+    // The first values of the inputs come in several answers (references, then the bindings they name): here none
+    // with the subscription, then one by one.
+    const { wcc, rec } = await setup({
+      prepare: (w) => {
+        const connect = w.dpConnect;
+        w.dpConnect = (cb, dpes, answer) => connect(cb, dpes, dpes.includes('CN_01.State') ? false : answer);
+      }
+    });
+    expect(records(wcc)).toEqual([]);
+    for (const [dpe, v] of [['CN_01.Comm', true], ['WC.Ctx', 2], ['CN_01.State', 0]]) {
+      wcc.set(dpe, v);
+      await rec.queue;
+      expect(records(wcc)).toEqual([]);
+    }
+    wcc.set('CN_01.Hs', false);
+    await rec.queue;
+    expect(records(wcc)).toHaveLength(1);
+  });
+
   it('records the state its mapping gives and the cause, creates the datapoint and archives it once', async () => {
     const { wcc, rec, typeCreated } = await setup();
     expect(records(wcc)).toEqual([['arret_non_planifie', '']]);

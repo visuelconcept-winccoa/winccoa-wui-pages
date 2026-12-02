@@ -120,6 +120,9 @@ function codeAt(samples, t) {
   return code;
 }
 
+/** A non-producing period shorter than this is no stop, whatever the machine's minimum (wui-fleet-core STOP_FLOOR_MS, #385). */
+const STOP_FLOOR_MS = 1000;
+
 /** Merged non-production intervals within [start,end] from state history. */
 function nonProductionIntervals(samples, mapping, start, end, minStopMs = 0) {
   if (samples.length === 0) return [];
@@ -137,7 +140,7 @@ function nonProductionIntervals(samples, mapping, start, end, minStopMs = 0) {
   }
   // A period shorter than the machine's minimum stop is production (MachineDef.minStopSec).
   return intervals
-    .filter((iv) => iv.e - iv.s >= minStopMs)
+    .filter((iv) => iv.e - iv.s >= Math.max(minStopMs, STOP_FLOOR_MS))
     .map((iv) => ({ s: Math.max(iv.s, start), e: Math.min(iv.e, end) }))
     .filter((iv) => iv.e > iv.s);
 }

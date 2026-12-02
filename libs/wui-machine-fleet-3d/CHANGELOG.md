@@ -3,6 +3,18 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
+## 0.8.1 — unreleased
+
+Requires wui-fleet-core `^0.3.3`.
+
+- **Fix: no stop of « 0 s » in the Pareto and the KPIs after a restart of `kpiCalc`** (winccoa-fra-msp-stma#385). The
+  first values of a machine's inputs come in several answers (the references, then the bindings they name), and the
+  recorder recorded a state as soon as one of them had its value: a state computed on part of them (without the work
+  order in progress, say) was recorded for an instant at each start, then the right one. It now waits until every
+  input it follows has its value (`recorder.js`, tested). The records already made stay in the history: a non-producing
+  period shorter than a second is no failure for MTBF / MTTR (`kpi-math.js`, as wui-fleet-core 0.3.3 for the Pareto and
+  the stop lists).
+
 ## 0.8.0 — 2026-12-01
 
 Requires wui-fleet-core `^0.3.2`.

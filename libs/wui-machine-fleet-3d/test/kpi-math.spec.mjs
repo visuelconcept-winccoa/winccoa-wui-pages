@@ -49,6 +49,18 @@ describe('KPI on a recorded history', () => {
     expect(K.computeValue('TRS', s, [], MES, [], t(0), t(60), 0, '', classify)).toBe(75);
   });
 
+  it('a stop shorter than a second is no stop, for the KPIs as for the analyses (a state of an instant, #385)', () => {
+    const blip = [{ t: t(0), v: 'production' }, { t: t(20), v: 'arret_non_planifie' }, { t: t(20) + 200, v: 'production' }];
+    expect(K.nonProductionIntervals(blip, MES, t(0), t(60))).toEqual([]);
+    expect(stopsTs(blip, MES, t(0), t(60))).toEqual([]);
+    expect(K.computeValue('MTTR', blip, [], MES, [], t(0), t(60), 0, '', classify)).toBe(
+      K.computeValue('MTTR', [{ t: t(0), v: 'production' }], [], MES, [], t(0), t(60), 0, '', classify)
+    );
+    const real = [{ t: t(0), v: 'production' }, { t: t(20), v: 'arret_non_planifie' }, { t: t(20) + 2000, v: 'production' }];
+    expect(K.nonProductionIntervals(real, MES, t(0), t(60))).toEqual([{ s: t(20), e: t(20) + 2000 }]);
+    expect(stopsTs(real, MES, t(0), t(60))).toEqual([{ s: t(20), e: t(20) + 2000 }]);
+  });
+
   it('the recorded datapoint and the symbols recorded, as Machine Fleet', () => {
     for (const id of ['CN_01', 'machine-17', 'x/é y']) expect(K.stateRecordDp(id)).toBe(recordDpTs(id));
     for (const m of [{ stateDp: 'A' }, { inputDps: { c: 'B' } }, { inputDps: { c: ' ' } }, {}]) expect(K.recordsState(m)).toBe(recordsTs(m));

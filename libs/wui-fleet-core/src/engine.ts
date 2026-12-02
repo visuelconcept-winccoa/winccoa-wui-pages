@@ -319,6 +319,12 @@ function toMs(t: unknown): number {
  * A period shorter than `minStopMs` (measured whole, before clipping to the window)
  * is production, not a stop.
  */
+/**
+ * A non-producing period shorter than this is no stop, whatever the machine's minimum (winccoa-fra-msp-stma#385): a
+ * state recorded for an instant — at a manager's restart — made a stop of « 0 s » in the Pareto and the stop lists.
+ */
+export const STOP_FLOOR_MS = 1000;
+
 export function nonProductionIntervals(
   samples: Sample[],
   mapping: StateMapping | undefined,
@@ -326,8 +332,9 @@ export function nonProductionIntervals(
   windowEnd: number,
   minStopMs = 0
 ): { s: number; e: number }[] {
+  const min = Math.max(minStopMs, STOP_FLOOR_MS);
   return clipIntervals(
-    wholeNonProduction(samples, mapping, windowEnd).filter((i) => i.e - i.s >= minStopMs),
+    wholeNonProduction(samples, mapping, windowEnd).filter((i) => i.e - i.s >= min),
     windowStart,
     windowEnd
   );
@@ -344,9 +351,9 @@ export function shortStopIntervals(
   windowEnd: number,
   minStopMs = 0
 ): { s: number; e: number }[] {
-  if (minStopMs <= 0) return [];
+  const min = Math.max(minStopMs, STOP_FLOOR_MS);
   return clipIntervals(
-    wholeNonProduction(samples, mapping, windowEnd).filter((i) => i.e - i.s < minStopMs),
+    wholeNonProduction(samples, mapping, windowEnd).filter((i) => i.e - i.s < min),
     windowStart,
     windowEnd
   );

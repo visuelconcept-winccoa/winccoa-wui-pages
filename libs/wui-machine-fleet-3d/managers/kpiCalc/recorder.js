@@ -340,6 +340,8 @@ class FleetStateRecorder {
     entry.resolved = resolved(entry, this.cache);
     const comm = entry.causeTargets && entry.commDp ? [entry.commDp] : [];
     const ok = this.existing(entry, [...Object.values(entry.resolved.inputs), ...entry.resolved.causes, ...comm]);
+    // The inputs followed: a state is recorded once each has its value (#385).
+    entry.watchedInputs = Object.values(entry.resolved.inputs).filter((dpe) => ok.includes(dpe));
     entry.bindingKey = JSON.stringify(entry.resolved);
     if (ok.length === 0) return;
     try {
@@ -428,8 +430,11 @@ class FleetStateRecorder {
   record(entry) {
     return this.serial(async () => {
       if (!this.active()) return false;
-      const now = entry.resolved || resolved(entry, this.cache);
-      if (!Object.values(now.inputs).some((dpe) => this.cache.has(dpe))) return false;
+      // Every input followed has its value (winccoa-fra-msp-stma#385): their first values come in several answers (the
+      // references, then the bindings they name), and a state computed on part of them — without the work order in
+      // progress, say — was recorded for an instant at each start (a stop of no duration, then production).
+      const watched = entry.watchedInputs || [];
+      if (!watched.length || !watched.every((dpe) => this.cache.has(dpe))) return false;
       const rec = recordOf(entry, this.cache, this.catalogs);
       const dp = stateDpName(entry.id);
       if (!(await this.ensureDp(dp))) return false;
