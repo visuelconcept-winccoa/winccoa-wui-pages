@@ -142,8 +142,10 @@ The guard identifies the caller by the WebUI token the element sends (`Authoriza
 verified by the webserver's key store), else by the webserver's session (passport / basic auth) —
 never by a name the client declares. Once the `view` role is assigned, a request without a valid
 identity is refused (403), so the role holds even on a webserver that authenticates on its
-WebSocket only. A failure of the check itself (directory or token check unreadable) is logged and
-lets the request through. Same guard as remote-vnc's `vncGuard.ts`.
+WebSocket only. A failure of the check itself (directory or assignments unreadable) is logged and
+lets the request through; a token that cannot be checked counts as absent. Same guard as remote-vnc's
+`vncGuard.ts`; since 0.8.1 both take the caller from `identityOf` of the shared `appSecurityGuard.ts`
+(wui-app-security ≥ 0.1.5), which holds the one copy of the token check.
 
 ## 6. `wui dev`
 

@@ -129,10 +129,25 @@ router.post('/deploy', requireRole('<page-id>', 'deploy'), controller.deploy);
    `roleGranted(await roleAssignments('<page-id>'), '<role>', who)` (see
    `libs/wui-auth-badge/backend/badgeAuth.ts`). Never pass a name the client
    sent.
+3. **Send the WebUI token from the page** on every call to those routes — the
+   dashboard's HTTP requests carry no webserver session, the token is how the
+   guard knows who calls:
 
-The guard resolves the SESSION user (passport — never client-declared data),
-applies the same rules as the client, answers 403, and **fails open on its own
-errors** (a guard outage must not take the API down).
+```ts
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
+await fetch('/api/<page-id>/deploy', withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body }));
+```
+
+   (`wui-kit` `^0.1.3`, `wui-app-security` `^0.1.5` in `dependencies`.) A spec
+   that imports such a client without a shell mocks
+   `@wincc-oa/wui-iam-data/token-service.js` (and `tsyringe` if nothing else does).
+
+The guard identifies the caller with `identityOf` — the verified WebUI token's
+user, else the session user (passport), never client-declared data — applies
+the same rules as the client, answers 403, and **fails open on its own errors**
+(a guard outage must not take the API down). During the transition it also lets
+an anonymous caller (no token, no session) through, logged: a page that forgets
+`withAuth()` is protected in its UI only (NOTES.md, "Who calls a route").
 
 ## Step 6 — Verify
 
@@ -153,4 +168,6 @@ errors** (a guard outage must not take the API down).
 - **Never rename a role id silently** — a rename is remove + add: existing
   assignments do not follow. Say so in the commit message.
 - **Never write `.assignments` from a module** — that element belongs to the
-  admin page only.
+  admin page only, through `POST /api/app-security/assignments` (role
+  `manage`); `/api/para` refuses it (403), and refuses to rename or delete an
+  `AppSecurity_*` datapoint.

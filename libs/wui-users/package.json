@@ -1,7 +1,7 @@
 {
   "name": "@visuelconcept-winccoa/wui-users",
   "type": "module",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Users — standalone WinCC OA WebUI page (/users): the project's user administration as the WinCC OA panel does it — users (create, edit, enable/disable, password of local users, groups, delete), groups and their 32 permission bits, domains (areas) and per-domain permissions, the permission names, the authentication method (WinCC OA / Active Directory), the import of AD groups and users, and an automatic import of the missing AD users of the AD-linked groups; config/config entries and user settings shown read-only. Every write goes through the vendor's UserManagement classes (CTRL, _CommandChannel) in the usersService JS manager — never a dpSet on _Users — role-gated (Application Security) and audited.",
   "author": {
     "name": "Visuel Concept"
@@ -17,8 +17,8 @@
   ],
   "license": "AGPL-3.0-only",
   "dependencies": {
-    "@visuelconcept-winccoa/wui-app-security": "^0.1.3",
-    "@visuelconcept-winccoa/wui-kit": "^0.1.0",
+    "@visuelconcept-winccoa/wui-app-security": "^0.1.5",
+    "@visuelconcept-winccoa/wui-kit": "^0.1.3",
     "@visuelconcept-winccoa/wui-para": "^0.1.0"
   },
   "peerDependencies": {

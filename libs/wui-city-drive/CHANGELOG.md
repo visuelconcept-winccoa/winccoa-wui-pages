@@ -3,6 +3,15 @@
 
 # Changelog — @visuelconcept-winccoa/wui-city-drive
 
+## 0.16.1 — unreleased
+
+Requires wui-app-security `^0.1.5` and wui-kit `^0.1.3`.
+
+- **Who calls**: the role-checked calls (`POST /photo`, the publication, `GET /stats`, the camera
+  snapshot of Camera Streams, the player type's upgrade through `/api/para/dptype/change`) carry the
+  logged-in user's WebUI token (`withAuth()` of wui-kit): the backend checks the roles on that user,
+  without the webserver's HTTP authentication.
+
 ## 0.16.0 — 2026-11-20
 
 - **Colour themes** (Settings → Graphics and display → Theme): **Classic** (the iX theme, as

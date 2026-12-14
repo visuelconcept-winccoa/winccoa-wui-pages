@@ -47,9 +47,24 @@ export const MSG = {
       'Noch kein Modul deklariert. Klicken Sie auf „Module erkennen“, um den Katalog zu erzeugen.'
     ),
     forbidden: ml(
-      'Your groups do not hold the “Manage role assignments” role of this page.',
-      'Vos groupes ne possèdent pas le rôle « Gérer les associations de rôles » de cette page.',
-      'Ihre Gruppen besitzen die Rolle „Rollenzuordnungen verwalten“ dieser Seite nicht.'
+      'Your groups do not hold the “Manage role assignments” role of this page. The OA root user always holds it: sign in as root to change the assignments.',
+      'Vos groupes ne possèdent pas le rôle « Gérer les associations de rôles » de cette page. L’utilisateur root de WinCC OA le possède toujours : connectez-vous en root pour modifier les associations.',
+      'Ihre Gruppen besitzen die Rolle „Rollenzuordnungen verwalten“ dieser Seite nicht. Der OA-Benutzer root besitzt sie immer: Melden Sie sich als root an, um die Zuordnungen zu ändern.'
+    ),
+    lockoutSelf: ml(
+      'Not saved: none of your groups would keep “Manage role assignments”, and you would lose access to this page. Add one of your groups, or clear the role.',
+      'Non enregistré : aucun de vos groupes ne garderait « Gérer les associations de rôles », et vous perdriez l’accès à cette page. Ajoutez l’un de vos groupes, ou videz le rôle.',
+      'Nicht gespeichert: Keine Ihrer Gruppen würde „Rollenzuordnungen verwalten“ behalten, und Sie verlören den Zugriff auf diese Seite. Fügen Sie eine Ihrer Gruppen hinzu oder leeren Sie die Rolle.'
+    ),
+    lockoutUnknown: ml(
+      'Not saved: your identity is unknown, so nothing proves you would keep access to this page. Fix the identity service first (see above).',
+      'Non enregistré : votre identité est inconnue, rien ne garantit que vous garderiez l’accès à cette page. Rétablissez d’abord le service d’identité (voir ci-dessus).',
+      'Nicht gespeichert: Ihre Identität ist unbekannt, nichts belegt, dass Sie den Zugriff auf diese Seite behalten. Stellen Sie zuerst den Identitätsdienst wieder her (siehe oben).'
+    ),
+    saveFailed: ml(
+      'Not saved: the assignment could not be written (the app-security backend is unreachable, not redeployed, or failed — details in its log).',
+      'Non enregistré : l’association n’a pas pu être écrite (backend app-security injoignable, pas redéployé, ou en erreur — détails dans son journal).',
+      'Nicht gespeichert: Die Zuordnung konnte nicht geschrieben werden (App-Security-Backend nicht erreichbar, nicht neu bereitgestellt oder fehlerhaft — Details in seinem Log).'
     )
   },
   me: {

@@ -3,6 +3,16 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
+## 0.8.1 — unreleased
+
+Requires wui-app-security `^0.1.5`.
+
+- **One token check**: `fleetGuard.requestIdentity` is now `identityOf` of the shared `appSecurityGuard.ts`, which
+  verifies the WebUI token (then the session) for every module; the guard's own copy of the CTRL check is gone.
+  Behaviour unchanged, except that a token the webserver cannot check counts as absent instead of letting the
+  request through. With a wui-app-security older than 0.1.5 the guard would no longer see the token: hence the
+  requirement.
+
 ## 0.8.0 — 2026-12-01
 
 Requires wui-fleet-core `^0.3.2`.

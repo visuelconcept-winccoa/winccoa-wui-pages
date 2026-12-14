@@ -103,6 +103,7 @@ export class WuiProcessMonitor extends LitElement {
   @state() private bridgeDown = false;
   @state() private canEdit = canEditFleet();
   /** Application-Security grants (open until the admin assigns groups). */
+  @state() private roleView = true;
   @state() private roleControl = true;
   @state() private roleDeploy = true;
   @state() private roleEditManagers = true;
@@ -131,6 +132,7 @@ export class WuiProcessMonitor extends LitElement {
     // Application Security: declare this module's roles and follow the grants
     // (the same rules are ENFORCED server-side on /api/process-monitor).
     registerModuleRoles(appSecurityRoles as AppModuleRoles);
+    this.permSub.add(hasRole$(MODULE_ID, 'view').subscribe((granted) => this.onViewGrant(granted)));
     this.permSub.add(hasRole$(MODULE_ID, 'control').subscribe((granted) => (this.roleControl = granted)));
     this.permSub.add(hasRole$(MODULE_ID, 'edit-managers').subscribe((granted) => (this.roleEditManagers = granted)));
     this.permSub.add(hasRole$(MODULE_ID, 'deploy').subscribe((granted) => (this.roleDeploy = granted)));
@@ -155,6 +157,30 @@ export class WuiProcessMonitor extends LitElement {
     globalThis.clearInterval(this.timer);
   }
 
+  /**
+   * `view` granted or revoked (live). Revoked: what was already read is dropped and the
+   * dialogs close; the refreshes stop reading (the routes refuse it too). Granted back:
+   * read again.
+   */
+  private onViewGrant(granted: boolean): void {
+    if (granted === this.roleView) return;
+    this.roleView = granted;
+    if (granted) {
+      void this.refreshInstances();
+      void this.refreshHistory();
+      return;
+    }
+    this.instances = [];
+    this.history = [];
+    this.clearError();
+    this.deletePending = null;
+    this.restartAllPending = false;
+    this.controlPending = null;
+    this.addDialogOpen = false;
+    this.removePending = null;
+    this.editPending = null;
+  }
+
   override render(): TemplateResult {
     return html`
       <div class="page">
@@ -168,36 +194,41 @@ export class WuiProcessMonitor extends LitElement {
         >
           <wui-content-header></wui-content-header>
         </wui-context-generator>
-
-        <div class="body">
-          <div class="tabs">
-            ${this.tabBtn('console', MSG.tabs.console)}
-            ${this.tabBtn('upload', MSG.tabs.upload)}
-            ${this.roleLogs ? this.tabBtn('logs', MSG.tabs.logs) : nothing}
-            ${this.tabBtn('history', MSG.tabs.history)}
-          </div>
-
-          ${this.renderError()}${this.renderWarning()}${this.renderInfo()}
-          ${this.tab === 'console' ? this.renderConsole() : nothing}
-          ${this.tab === 'upload'
-            ? html`<pm-upload
-                .canEdit=${this.canEdit && this.roleDeploy}
-                .servers=${this.instances.map((i) => ({ system: i.system, hostname: i.hostname }))}
-                @wui:deployed=${() => void this.onDeployed()}
-              ></pm-upload>`
-            : nothing}
-          ${this.tab === 'logs' && this.roleLogs
-            ? html`<pm-logs
-                .nodes=${this.instances.map((i) => ({ dp: i.dp, system: i.system, hostname: i.hostname }))}
-                @wui:logsexported=${(e: CustomEvent<LogsExportDetail>) => void this.onLogsExported(e.detail)}
-              ></pm-logs>`
-            : nothing}
-          ${this.tab === 'history'
-            ? html`<pm-history .entries=${this.history} @wui:refreshhistory=${() => void this.refreshHistory()}></pm-history>`
-            : nothing}
-        </div>
+        ${this.roleView ? this.renderBody() : html`<div class="body forbidden">${localizeDir(MSG.common.viewForbidden)}</div>`}
       </div>
-      ${this.renderDialogs()}
+      ${this.roleView ? this.renderDialogs() : nothing}
+    `;
+  }
+
+  private renderBody(): TemplateResult {
+    return html`
+      <div class="body">
+        <div class="tabs">
+          ${this.tabBtn('console', MSG.tabs.console)}
+          ${this.tabBtn('upload', MSG.tabs.upload)}
+          ${this.roleLogs ? this.tabBtn('logs', MSG.tabs.logs) : nothing}
+          ${this.tabBtn('history', MSG.tabs.history)}
+        </div>
+
+        ${this.renderError()}${this.renderWarning()}${this.renderInfo()}
+        ${this.tab === 'console' ? this.renderConsole() : nothing}
+        ${this.tab === 'upload'
+          ? html`<pm-upload
+              .canEdit=${this.canEdit && this.roleDeploy}
+              .servers=${this.instances.map((i) => ({ system: i.system, hostname: i.hostname }))}
+              @wui:deployed=${() => void this.onDeployed()}
+            ></pm-upload>`
+          : nothing}
+        ${this.tab === 'logs' && this.roleLogs
+          ? html`<pm-logs
+              .nodes=${this.instances.map((i) => ({ dp: i.dp, system: i.system, hostname: i.hostname }))}
+              @wui:logsexported=${(e: CustomEvent<LogsExportDetail>) => void this.onLogsExported(e.detail)}
+            ></pm-logs>`
+          : nothing}
+        ${this.tab === 'history'
+          ? html`<pm-history .entries=${this.history} @wui:refreshhistory=${() => void this.refreshHistory()}></pm-history>`
+          : nothing}
+      </div>
     `;
   }
 
@@ -361,6 +392,7 @@ export class WuiProcessMonitor extends LitElement {
   }
 
   private async refreshInstances(): Promise<void> {
+    if (!this.roleView) return;
     try {
       this.instances = await listInstances();
       if (!this.instances.some((i) => i.dp === this.activeDp)) {
@@ -397,6 +429,7 @@ export class WuiProcessMonitor extends LitElement {
   }
 
   private async refreshHistory(): Promise<void> {
+    if (!this.roleView) return;
     try {
       this.history = await loadHistory();
     } catch {
@@ -556,6 +589,11 @@ function pageStyles(): ReturnType<typeof css> {
       display: flex;
       gap: 0.4rem;
       padding: 0.5rem 0;
+    }
+    .body.forbidden {
+      align-items: center;
+      justify-content: center;
+      color: var(--theme-color-soft-text);
     }
     .error-bar {
       margin-bottom: 0.6rem;

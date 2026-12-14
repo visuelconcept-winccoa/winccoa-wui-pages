@@ -49,6 +49,11 @@ const SHARED = {
 export const MSG = {
   shared: SHARED,
   page: {
+    forbidden: ml(
+      'You are not allowed to view this page.',
+      'Vous n’êtes pas autorisé à consulter cette page.',
+      'Sie dürfen diese Seite nicht ansehen.'
+    ),
     tabModel: ml('Model (types)', 'Modèle (Types)', 'Modell (Typen)'),
     tabInstances: ml('Instances & values', 'Instances & valeurs', 'Instanzen & Werte'),
     tabArchive: ml('Archiving', 'Archivage', 'Archivierung'),

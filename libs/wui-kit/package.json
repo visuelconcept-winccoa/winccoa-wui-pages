@@ -1,8 +1,8 @@
 {
   "name": "@visuelconcept-winccoa/wui-kit",
   "type": "module",
-  "version": "0.1.2",
-  "description": "Shared kit for WinCC OA WebUI standalone pages: generic datapoint JSON stores (DpJsonStore / DpSingleJsonStore), a GxP audit-trail writer (AuditTrailWriter), shared dialog styles, a neutral confirm dialog, a datapoint-name input and a publish-permission gate.",
+  "version": "0.1.3",
+  "description": "Shared kit for WinCC OA WebUI standalone pages: generic datapoint JSON stores (DpJsonStore / DpSingleJsonStore), a GxP audit-trail writer (AuditTrailWriter), shared dialog styles, a neutral confirm dialog, a datapoint-name input, a publish-permission gate, the Application Security client (registerModuleRoles / hasRole$) and the WebUI token for role-checked backend calls (withAuth).",
   "author": {
     "name": "Visuel Concept"
   },

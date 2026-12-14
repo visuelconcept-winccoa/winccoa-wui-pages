@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The /api/vnc routes against an in-memory WinCC OA: the DPs (in place of
-// @winccoa/backend), the WebUI token check (in place of winccoa-manager's CTRL
-// script: a token is `jwt-<user>`), the Application Security directory and
-// assignments (in place of the guard copied at deploy time; its real
+// @winccoa/backend), the caller, the Application Security directory and
+// assignments (in place of the guard copied at deploy time, whose `identityOf`
+// verifies the WebUI token: here a token is `jwt-<user>`; its real
 // `roleGranted` rule is used). Each route is called through the middleware
 // chain vncRoute.ts builds, as ultimate-express would.
 
@@ -82,8 +82,11 @@ vi.mock('./appSecurityGuard', async () => {
     roleGranted: real.roleGranted,
     roleAssignments: async () => oa.assignments,
     identityOfUsername: async (username: string) => identity(username),
-    // A passport session, when the test request carries one.
-    identityOf: async (req: { user?: { username?: string } }) => identity(req.user?.username ?? '')
+    // The WebUI token's user, else a passport session, when the test request carries one.
+    identityOf: async (req: { headers?: Record<string, string>; user?: { username?: string } }) => {
+      const jwt = /^Bearer\s+(\S+)$/i.exec(req.headers?.authorization ?? '')?.[1] ?? '';
+      return identity((jwt.startsWith('jwt-') ? jwt.slice(4) : '') || (req.user?.username ?? ''));
+    }
   };
 });
 

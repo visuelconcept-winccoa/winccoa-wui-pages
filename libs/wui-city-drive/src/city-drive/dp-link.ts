@@ -21,6 +21,7 @@
 import { OaRxJsApi } from '@etm-professional-control/oa-rx-js-api';
 import { WuiUserService } from '@wincc-oa/wui-iam-data/user-service.js';
 import { DpSingleJsonStore } from '@visuelconcept-winccoa/wui-kit/data/dp-single-json-store.js';
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
 import { Subscription, firstValueFrom } from 'rxjs';
 import { container } from 'tsyringe';
 import { boundDpes, lightForced, machineState, parseConfig, type DriveConfig, type MachineState } from './bindings.js';
@@ -175,8 +176,9 @@ export function telemetryWrite(dp: string, fields: Partial<Telemetry>): { dpeNam
   return { dpeNames: entries.map(([k]) => `${dp}.${ELEMENT[k]}`), values: entries.map(([, v]) => v) };
 }
 
+/** A JSON POST with the WebUI token (`dptype/change` is role-checked server-side: withAuth of wui-kit). */
 function post(url: string, body: object): Promise<Response> {
-  return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return fetch(url, withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
 }
 
 export interface LinkState {

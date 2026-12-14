@@ -11,80 +11,34 @@
 // wui-app-security): a role no admin assigned is OPEN; an assigned role is
 // granted to its groups' members and to OA root.
 //
-// Who calls — `requestIdentity(req)`:
-//   1. the user of the WebUI token the page sends (`Authorization: Bearer`),
-//      verified by the webserver's own key store (the CTRL decodeToken) — the
-//      dashboard authenticates at the WebSocket layer, so the HTTP requests
-//      usually carry no passport session;
-//   2. else the passport / basic-auth session user (`identityOf`).
-// Never a name the client declares.
+// Who calls — `requestIdentity(req)`, the shared guard's `identityOf`: the user
+// of the WebUI token the page sends (`Authorization: Bearer`, verified by the
+// webserver's key store), else the passport / basic-auth session user. Never a
+// name the client declares.
 //
 // Difference with `requireRole`: when NO identity can be established and the
-// role IS assigned, the request is refused. `requireRole` lets it through (it
-// cannot see the token) — here, that would let anyone read the ateliers by
-// omitting the header. An unassigned role stays open whatever the identity, so
-// nothing changes until an admin assigns groups. A failure of the guard itself
-// (directory, assignments or token check unreadable) is logged and fails open.
+// role IS assigned, the request is refused — `requireRole` still lets it
+// through while the pages adopt the token; here, that would let anyone read the
+// ateliers by omitting the header. An unassigned role stays open whatever the
+// identity, so nothing changes until an admin assigns groups. A failure of the
+// guard itself (directory or assignments unreadable) is logged and fails open.
 // -----------------------------------------------------------------------------
 
-import { WsjServerGlobal } from '@winccoa/backend';
 import { NextFunction, Request, Response } from 'ultimate-express';
-import { WinccoaCtrlScript, WinccoaCtrlType } from 'winccoa-manager';
 
-import { AppSecurityIdentity, identityOf, identityOfUsername, roleAssignments, roleGranted } from './appSecurityGuard';
+import { AppSecurityIdentity, identityOf, roleAssignments, roleGranted } from './appSecurityGuard';
 
 export const MODULE_ID = 'machine-fleet-3d';
 export type FleetRole = 'view' | 'edit' | 'ai';
 
 const HTTP_FORBIDDEN = 403;
-const ANONYMOUS: AppSecurityIdentity = { username: '', userId: -1, admin: false, groups: [] };
-
-let verifyScript: WinccoaCtrlScript | null = null;
-
-/** The user name a WebUI token was issued for, '' when it is not valid (signature, expiry). */
-async function verifyWebUiToken(jwt: string): Promise<string> {
-  verifyScript ??= new WinccoaCtrlScript(
-    WsjServerGlobal.winccoa,
-    `#uses "classes/wssServer/WebUiHttpEndpoints"
-     string main(string jwt)
-     {
-       WssWebUiToken token = WssJwksKeyStore::decodeToken(jwt);
-       return token.isValid() ? token.userName() : "";
-     }`,
-    'wuiMachineFleet3dVerifyToken'
-  );
-  return String((await verifyScript.start('main', [jwt], [WinccoaCtrlType.string])) ?? '');
-}
-
-function bearer(req: Request): string {
-  const header = req.headers?.['authorization'];
-  const value = Array.isArray(header) ? header[0] : header;
-  return /^Bearer\s+(\S+)$/i.exec(value ?? '')?.[1] ?? '';
-}
-
-const identities = new WeakMap<object, Promise<AppSecurityIdentity>>();
 
 /**
  * The verified identity of the caller (WebUI token, else webserver session),
- * anonymous when there is none. Resolved once per request. Rejects only when
- * the check itself fails (CTRL / directory unavailable).
+ * anonymous when there is none — `identityOf` of the shared guard, resolved once
+ * per request. Rejects only when the user directory cannot be read.
  */
-export function requestIdentity(req: Request): Promise<AppSecurityIdentity> {
-  let identity = identities.get(req);
-  if (!identity) {
-    identity = (async () => {
-      const jwt = bearer(req);
-      if (jwt) {
-        const username = await verifyWebUiToken(jwt);
-        if (username) return identityOfUsername(username);
-      }
-      const session = await identityOf(req);
-      return session.username ? session : ANONYMOUS;
-    })();
-    identities.set(req, identity);
-  }
-  return identity;
-}
+export const requestIdentity = (req: Request): Promise<AppSecurityIdentity> => identityOf(req);
 
 /** Whether `who` holds at least one of `roles` (the module's current assignments). */
 export async function holdsRole(who: AppSecurityIdentity, roles: readonly FleetRole[]): Promise<boolean> {

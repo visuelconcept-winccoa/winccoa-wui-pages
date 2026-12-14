@@ -45,3 +45,18 @@ describe('the /api/para mock', () => {
     expect((await call('GET /api/para/dptype/:name', { params: { name: 'GIS_Site' } })).status).toBe(404);
   });
 });
+
+describe('the /api/para mock refuses Application Security data, as the backend does', () => {
+  test('a role assignment is not written; a role registration or another datapoint is', async () => {
+    expect((await call('POST /api/para/dp/set', { body: { dpeName: 'AppSecurity_para.assignments', value: '{}' } })).status).toBe(403);
+    expect((await call('POST /api/para/dp/set', { body: { dpeNames: ['A.json', 'System1:AppSecurity_x.assignments:_original.._value'], values: [1, 2] } })).status).toBe(403);
+    expect((await call('POST /api/para/dp/set', { body: { dpeName: 'AppSecurity_para.roles', value: '{}' } })).status).toBe(200);
+    expect((await call('POST /api/para/dp/set', { body: { dpeName: 'Mosaic_A.json', value: '{}' } })).status).toBe(200);
+  });
+
+  test('an AppSecurity datapoint is neither renamed nor deleted', async () => {
+    expect((await call('POST /api/para/dp/rename', { body: { oldName: 'Forged', newName: 'AppSecurity_para' } })).status).toBe(403);
+    expect((await call('DELETE /api/para/dp/:name', { params: { name: 'AppSecurity_para' } })).status).toBe(403);
+    expect((await call('DELETE /api/para/dp/:name', { params: { name: 'Mosaic_A' } })).status).toBe(200);
+  });
+});
