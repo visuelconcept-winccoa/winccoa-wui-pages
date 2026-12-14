@@ -20,12 +20,13 @@
  *   - role NOT assigned to any group  → granted to every connected user;
  *   - role assigned                   → granted when the session user belongs
  *     to one of the groups (identity from `/api/app-security/me`, resolved
- *     server-side) or is the OA root user;
+ *     server-side from the WebUI token the page sends) or is the OA root user;
  *   - identity endpoint unreachable   → granted ONLY for unassigned roles
  *     (an assigned role means the admin opted into security — fail closed).
  *
  * Frontend gating is UX; the same rules are enforced server-side on sensitive
- * API routes (see `libs/wui-app-security/backend/appSecurityGuard.ts`).
+ * API routes (see `libs/wui-app-security/backend/appSecurityGuard.ts`), which
+ * know who calls from the WebUI token: send it with `withAuth()` (./auth.ts).
  */
 import { OaRxJsApi } from '@etm-professional-control/oa-rx-js-api';
 import { WuiUserService } from '@wincc-oa/wui-iam-data/user-service.js';
@@ -45,6 +46,7 @@ import {
 } from 'rxjs';
 import { container } from 'tsyringe';
 import { currentAuditUser } from './audit-trail.js';
+import { authHeaders } from './auth.js';
 
 /** DP type holding one module's roles + assignments. */
 export const APP_SECURITY_TYPE = 'AppSecurity_Module';
@@ -196,7 +198,8 @@ export function registerModuleRoles(decl: AppModuleRoles): void {
 
 async function identityViaMe(): Promise<AppSecurityIdentity | null> {
   try {
-    const res = await fetch(APP_SECURITY_ME_URL);
+    // The WebUI token tells the server who calls (no webserver session behind the dashboard).
+    const res = await fetch(APP_SECURITY_ME_URL, { headers: authHeaders() });
     if (!res.ok) return null;
     const body = (await res.json()) as Partial<AppSecurityIdentity> & { ok?: boolean };
     if (body.ok === false) return null;

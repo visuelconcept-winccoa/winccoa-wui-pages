@@ -1,4 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// photo-booth sends the WebUI token (withAuth of wui-kit): no shell here.
+vi.mock('@wincc-oa/wui-iam-data/token-service.js', () => ({ TokenService: class {} }));
+vi.mock('tsyringe', () => ({
+  container: {
+    resolve: () => {
+      throw new Error('no shell');
+    }
+  }
+}));
 import { machineState, lightForced, parseConfig, boundDpes } from './bindings.js';
 import { CELL, ROAD_WIDTH, generateCity, nearestRoadPoint, onRoad } from './city.js';
 import { cancelIfRepaired, newDelivery, newIntervention, stepMission } from './missions.js';

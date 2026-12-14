@@ -18,6 +18,7 @@
 import { OaRxJsApi } from '@etm-professional-control/oa-rx-js-api';
 import { WuiDpeService } from '@wincc-oa/wui-data-selector-data/wui-dpe/wui-dpe.service.js';
 import { AuditTrailWriter, type AuditRecord } from '@visuelconcept-winccoa/wui-kit/data/audit-trail.js';
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
 import { firstValueFrom } from 'rxjs';
 import { container } from 'tsyringe';
 import {
@@ -88,12 +89,16 @@ export { routeWritesThrough } from './write-routing.js';
 const ID_RADIX = 36;
 const HTTP_BAD_REQUEST = 400;
 
+/**
+ * A JSON POST with the WebUI token: the role guards of /api/fleet (fleet-closures) and of
+ * /api/para's `dptype/change` know who calls (withAuth of wui-kit).
+ */
 function jsonPost(body: object): RequestInit {
-  return {
+  return withAuth({
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
-  };
+  });
 }
 
 /** WinCC OA archive-config constants (CTRL DPCONFIG/DPATTR values). */
@@ -768,7 +773,7 @@ export class FleetStore {
   }
 
   private async send(url: string, init: RequestInit): Promise<void> {
-    const res = await fetch(await this.writeUrl(url), init);
+    const res = await fetch(await this.writeUrl(url), withAuth(init));
     if (!res.ok) throw new Error(`${init.method ?? 'GET'} ${url} → ${res.status}`);
   }
 

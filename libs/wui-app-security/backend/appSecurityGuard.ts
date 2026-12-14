@@ -8,21 +8,29 @@
 // protects routes (each page module stays self-contained — no cross-module
 // import). Provides:
 //
-//   identityOf(req)              session user → { username, userId, admin, groups }
+//   identityOf(req)              who calls → { username, userId, admin, groups }
 //   identityOfUsername(name)     the same for a user authenticated otherwise
-//                                (a verified WebUI token)
 //   listGroups()                 OA group directory ({ id, name }[])
-//   requireRole(module, role)    express middleware → 403 when the session user
+//   requireRole(module, role)    express middleware → 403 when the caller
 //                                lacks the role (mirrors the client rules:
 //                                unassigned role = open; assigned = group match
-//                                or OA root; unknown identity = fail closed)
+//                                or OA root)
 //
-// Identity comes from the webserver's OWN authentication (passport session /
-// basic auth) — never from client-sent data. Groups and role assignments are
-// read from the `_Users` / `_Groups` system DPs and the `AppSecurity_<module>`
-// DPs through the webserver's shared WinccoaManager (WsjServerGlobal), with a
-// short cache. When `@winccoa/backend` is unavailable (isolated dev) the guard
-// degrades OPEN for unassigned roles only.
+// Who calls (`identityOf`), in order — never a name the client declares:
+//   1. the user of the WebUI token the page sends (`Authorization: Bearer`,
+//      `withAuth()` of wui-kit), verified by the webserver's own key store (the
+//      CTRL `WssJwksKeyStore::decodeToken`). The dashboard authenticates at the
+//      WebSocket layer, so its HTTP requests usually carry no passport session;
+//   2. else the webserver's own authentication (passport session / basic auth);
+//   3. else anonymous.
+// Groups and role assignments are read from the `_Users` / `_Groups` system DPs
+// and the `AppSecurity_<module>` DPs through the webserver's shared
+// WinccoaManager (WsjServerGlobal), with a short cache. When `@winccoa/backend`
+// is unavailable (isolated dev) the guard degrades OPEN for unassigned roles only.
+//
+// Transition: an ANONYMOUS caller still passes `requireRole` (logged), until
+// every page sends its token. Then an assigned role will refuse it, as
+// machine-fleet-3d's fleetGuard and remote-vnc's vncGuard already do.
 // -----------------------------------------------------------------------------
 
 import { NextFunction, Request, Response } from 'ultimate-express';
@@ -34,6 +42,13 @@ try {
   winccoa = require('@winccoa/backend').WsjServerGlobal?.winccoa ?? null;
 } catch (error) {
   console.warn('appSecurityGuard: @winccoa/backend unavailable:', (error as Error)?.message ?? error);
+}
+let ctrl: { WinccoaCtrlScript: any; WinccoaCtrlType: any } | null = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  ctrl = require('winccoa-manager');
+} catch (error) {
+  console.warn('appSecurityGuard: winccoa-manager unavailable (no WebUI token check):', (error as Error)?.message ?? error);
 }
 
 const CACHE_MS = 5000;
@@ -185,7 +200,7 @@ export async function listGroups(): Promise<{ id: number; name: string }[]> {
   return dir.groups;
 }
 
-// --- session identity ---------------------------------------------------------
+// --- who calls -----------------------------------------------------------------
 
 /** Username from the webserver's own authentication (passport/basic session). */
 function sessionUsername(req: Request): string {
@@ -201,15 +216,85 @@ function sessionUsername(req: Request): string {
   );
 }
 
-/** Resolve the session user's identity + OA groups (server-side only). */
-export function identityOf(req: Request): Promise<AppSecurityIdentity> {
-  return identityOfUsername(sessionUsername(req));
+/** The WebUI token of the request (`Authorization: Bearer <jwt>`), '' when none. */
+export function bearerToken(req: Request): string {
+  const header = (req as any).headers?.['authorization'];
+  const value = Array.isArray(header) ? header[0] : header;
+  return /^Bearer\s+(\S+)$/i.exec(typeof value === 'string' ? value : '')?.[1] ?? '';
+}
+
+let verifyScript: any = null;
+
+/** The user name a WebUI token was issued for, '' when it is not valid (signature, expiry). */
+async function decodeWebUiToken(jwt: string): Promise<string> {
+  if (!winccoa || !ctrl) return '';
+  verifyScript ??= new ctrl.WinccoaCtrlScript(
+    winccoa,
+    `#uses "classes/wssServer/WebUiHttpEndpoints"
+     string main(string jwt)
+     {
+       WssWebUiToken token = WssJwksKeyStore::decodeToken(jwt);
+       return token.isValid() ? token.userName() : "";
+     }`,
+    'wuiAppSecurityGuardVerifyToken'
+  );
+  return String((await verifyScript.start('main', [jwt], [ctrl.WinccoaCtrlType.string])) ?? '');
+}
+
+/** Verified tokens, for CACHE_MS: a page polling a route costs one CTRL call per period, not per request. */
+const tokenCache = new Map<string, { at: number; username: string }>();
+const TOKEN_CACHE_MAX = 512;
+
+/** `decodeWebUiToken`, cached. Rejects when the check itself fails (CTRL unavailable). */
+async function tokenUsername(jwt: string, decode: (jwt: string) => Promise<string>): Promise<string> {
+  const cached = tokenCache.get(jwt);
+  if (cached && Date.now() - cached.at < CACHE_MS) return cached.username;
+  const username = await decode(jwt);
+  if (tokenCache.size >= TOKEN_CACHE_MAX) tokenCache.clear();
+  tokenCache.set(jwt, { at: Date.now(), username });
+  return username;
 }
 
 /**
- * Identity + OA groups of a user the caller has ALREADY authenticated by other
- * means — e.g. a verified WebUI token (a login provider's session has no
- * passport identity). Never pass a client-declared name here.
+ * Who calls, with `decode` as the token check: the WebUI token's user, else the
+ * webserver session user, else anonymous. A token that is invalid, expired, or
+ * that cannot be checked (logged) counts as absent. Rejects only when the
+ * directory cannot be read.
+ */
+export async function identityWith(req: Request, decode: (jwt: string) => Promise<string>): Promise<AppSecurityIdentity> {
+  const jwt = bearerToken(req);
+  if (jwt) {
+    let username = '';
+    try {
+      username = await tokenUsername(jwt, decode);
+    } catch (error) {
+      console.warn('appSecurityGuard: WebUI token check failed, the session decides:', (error as Error)?.message ?? error);
+    }
+    if (username) return identityOfUsername(username);
+  }
+  return identityOfUsername(sessionUsername(req));
+}
+
+const identities = new WeakMap<object, Promise<AppSecurityIdentity>>();
+
+/**
+ * Who calls, resolved once per request (several guards on one route ask again):
+ * the verified WebUI token's user, else the webserver session user, else
+ * anonymous (`username: ''`). Never a name the client declares.
+ */
+export function identityOf(req: Request): Promise<AppSecurityIdentity> {
+  let identity = identities.get(req as object);
+  if (!identity) {
+    identity = identityWith(req, decodeWebUiToken);
+    identities.set(req as object, identity);
+  }
+  return identity;
+}
+
+/**
+ * Identity + OA groups of a user the caller has ALREADY authenticated (a
+ * verified WebUI token, a login provider's check). Never pass a client-declared
+ * name here.
  */
 export async function identityOfUsername(username: string): Promise<AppSecurityIdentity> {
   if (!username) return { username: '', userId: -1, admin: false, groups: [] };
@@ -252,6 +337,46 @@ export async function roleAssignments(module: string): Promise<Record<string, st
   return value;
 }
 
+/** Forget the cached assignments of `module` (after a write, so the next check reads them). */
+export function forgetRoleAssignments(module: string): void {
+  assignmentsCache.delete(module);
+}
+
+// --- the app-security datapoints, protected from generic writes -----------------
+
+/** DP type of the per-module role datapoints (`AppSecurity_<module>`). */
+export const APP_SECURITY_TYPE = 'AppSecurity_Module';
+const APP_SECURITY_DP = /^AppSecurity_/i;
+
+/**
+ * `System1:Dp.el.sub:_original.._value` → `{ dp: 'Dp', element: 'el.sub' }`: the
+ * system prefix and the config attribute dropped.
+ */
+function dpeParts(name: string): { dp: string; element: string } {
+  let rest = String(name ?? '').trim();
+  const system = /^([^.:]+):(.*)$/.exec(rest);
+  if (system && !system[2].startsWith('_')) rest = system[2];
+  const config = rest.indexOf(':');
+  if (config !== -1) rest = rest.slice(0, config);
+  const dot = rest.indexOf('.');
+  return dot === -1 ? { dp: rest, element: '' } : { dp: rest.slice(0, dot), element: rest.slice(dot + 1).replace(/\.+$/, '') };
+}
+
+/** Whether `name` (a DP or DPE, system prefix allowed) is one of the `AppSecurity_<module>` datapoints. */
+export function isAppSecurityDp(name: string): boolean {
+  return APP_SECURITY_DP.test(dpeParts(name).dp);
+}
+
+/**
+ * Whether `dpe` addresses the role assignments of a module
+ * (`AppSecurity_<module>.assignments`, any config attribute). They are written by
+ * `POST /api/app-security/assignments` only — the `manage` role, checked there.
+ */
+export function isRoleAssignmentsDpe(dpe: string): boolean {
+  const { dp, element } = dpeParts(dpe);
+  return APP_SECURITY_DP.test(dp) && element.toLowerCase() === 'assignments';
+}
+
 /** The client-side rules, applied server-side. */
 export function roleGranted(assign: Record<string, string[]>, roleId: string, who: AppSecurityIdentity): boolean {
   const groups = assign[roleId];
@@ -262,27 +387,26 @@ export function roleGranted(assign: Record<string, string[]>, roleId: string, wh
 }
 
 /**
- * Express middleware: reject the request (403) when the session user lacks
- * `role` of `module`. Usage:
+ * Express middleware: reject the request (403) when the caller (`identityOf`)
+ * lacks `role` of `module`. Usage:
  *   router.post('/upload/init', requireRole('process-monitor', 'deploy'), controller.uploadInit);
  */
 export function requireRole(module: string, roleId: string) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const [assign, who] = await Promise.all([roleAssignments(module), identityOf(req)]);
-      // No session identity on the request: the webserver runs without
-      // server-side HTTP authentication (the SPA authenticates at the
-      // websocket layer), so the guard cannot attribute the call — enforcement
-      // is only effective when the webserver auth is enabled. Fail OPEN with a
-      // log so a legitimately granted UI action never 403s incoherently.
-      if (who.username === '') {
-        console.warn(
-          `appSecurityGuard(${module}/${roleId}): request has no session identity (server-side auth disabled?) — check skipped. Enable webserver authentication for real API enforcement.`
-        );
+      if (roleGranted(assign, roleId, who)) {
         next();
         return;
       }
-      if (roleGranted(assign, roleId, who)) {
+      // The role is assigned and nobody is identified — no WebUI token, no
+      // webserver session: a page that does not send its token yet (withAuth()
+      // of wui-kit). Let through with a log while the pages adopt it; refusing
+      // here comes once they all do.
+      if (who.username === '' && !who.admin) {
+        console.warn(
+          `appSecurityGuard(${module}/${roleId}): ${req.method} ${req.originalUrl ?? req.url} carries no WebUI token and no session — check skipped. The page should send its token (withAuth() of wui-kit).`
+        );
         next();
         return;
       }

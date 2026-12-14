@@ -101,8 +101,9 @@ Open to every user until an admin assigns groups in `/app-security`.
 | `configure` | authentication method; automatic import: mode, interval, groups, *Run now* |
 
 The backend checks the same roles (`requireRole` of the shared
-`appSecurityGuard.ts`) on the webserver session's user. That user is also the
-one written in the audit trail.
+`appSecurityGuard.ts`) on the user of the WebUI token the page sends
+(`withAuth()` of wui-kit, since 0.1.1), else the webserver session's user. That
+user is also the one written in the audit trail.
 
 ## Audit
 

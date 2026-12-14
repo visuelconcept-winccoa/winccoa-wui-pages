@@ -1,7 +1,7 @@
 {
   "name": "@visuelconcept-winccoa/wui-city-drive",
   "type": "module",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "description": "City Drive — standalone WinCC OA WebUI page: an original 3D driving game in a neon city (Three.js, Siemens iX colours) whose plant is bound to datapoints: machine halls follow their state, a fault calls for an intervention mission, a datapoint can force a crossroads red; the player's telemetry is written to its own datapoint. Demo mode without a backend.",
   "author": {
     "name": "Visuel Concept"
@@ -17,9 +17,9 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "@visuelconcept-winccoa/wui-kit": "^0.1.0",
+    "@visuelconcept-winccoa/wui-kit": "^0.1.3",
     "@visuelconcept-winccoa/wui-para": "^0.1.0",
-    "@visuelconcept-winccoa/wui-app-security": "^0.1.0",
+    "@visuelconcept-winccoa/wui-app-security": "^0.1.5",
     "three": "^0.169.0",
     "qrcode": "^1.5.4"
   },

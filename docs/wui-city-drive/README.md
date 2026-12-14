@@ -210,6 +210,9 @@ user of each row is the WinCC OA user logged on at the game station.
 - `control`: the control room (acknowledging also needs the WinCC OA write permission).
 - The photo booth saves with `play` (`POST /api/city-drive/photo`); an IP camera's snapshot
   also needs `camera-streams/view`.
+- The page sends its WebUI token on the role-checked calls (photo, publication, statistics, the camera
+  snapshot, the player type's upgrade — `withAuth()` of wui-kit, since 0.16.1): the backend knows who
+  calls without the webserver's HTTP authentication.
 - The alert of a wanted player is acknowledged in the alarm list, with the operators' own
   rights; the game adds no role for it.
 

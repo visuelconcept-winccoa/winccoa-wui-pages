@@ -7,6 +7,7 @@
  * upload & deploy. DPL import is handled by another module, not here.
  */
 import type { DeployResult, HistoryEntry, Instance, InstanceDeleteResult, LogFileInfo, LogReadFile, ManagerConfig, ManagerSpec, ManagerUpdateResult } from '../types.js';
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
 import { clientUser } from './stores.js';
 
 const BASE = '/api/process-monitor';
@@ -39,7 +40,8 @@ export function isBridgeError(error: unknown): boolean {
 
 /** One JSON request; every non-OK answer becomes an `ApiError` carrying its status. */
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  // The WebUI token: the backend's role guard knows who calls (withAuth of wui-kit).
+  const res = await fetch(url, withAuth(init));
   // A non-JSON body (e.g. an HTML error/login page) must not surface as a
   // JSON.parse SyntaxError — the status is what the caller needs.
   const data = (await res.json().catch(() => null)) as (T & { ok?: boolean; error?: string }) | null;

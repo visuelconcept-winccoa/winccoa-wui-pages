@@ -117,7 +117,8 @@ page for `registerModuleRoles`), roles **open until an admin assigns groups**:
 - `create` — the sensitive write (enforced on `/apply` — dry-run included).
 
 The UI gates the source cards and the apply/dry-run buttons via `hasRole$`; the
-backend enforces the same rules with `requireRole(...)` (`appSecurityGuard.ts`).
+backend enforces the same rules with `requireRole(...)` (`appSecurityGuard.ts`),
+on the user of the WebUI token the page sends (`withAuth()` of wui-kit, since 0.1.3).
 
 ## Prerequisites
 

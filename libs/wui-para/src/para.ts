@@ -129,6 +129,13 @@ export class WuiPara extends LitElement {
       .hidden {
         display: none !important;
       }
+      .forbidden {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--theme-color-soft-text);
+      }
     `
   ];
 
@@ -153,7 +160,8 @@ export class WuiPara extends LitElement {
   @state() private dplOk = false;
   @state() private dplDialogOpen = false;
 
-  /** Application-Security grant for DPL import (open until groups are assigned). */
+  /** Application-Security grants (open until groups are assigned). */
+  @state() private roleView = true;
   @state() private roleDplImport = true;
 
   private roleSub = new Subscription();
@@ -163,7 +171,8 @@ export class WuiPara extends LitElement {
     // Application Security: declare this module's roles (docs/wui-app-security/INTEGRATION.md).
     // Declaration lives in the module's own app-security.roles.json fragment.
     registerModuleRoles(appSecurityRoles as AppModuleRoles);
-    this.roleSub = hasRole$('para', 'dpl-import').subscribe((granted) => (this.roleDplImport = granted));
+    this.roleSub = hasRole$('para', 'view').subscribe((granted) => (this.roleView = granted));
+    this.roleSub.add(hasRole$('para', 'dpl-import').subscribe((granted) => (this.roleDplImport = granted)));
   }
 
   override disconnectedCallback(): void {
@@ -172,6 +181,8 @@ export class WuiPara extends LitElement {
   }
 
   override render(): TemplateResult {
+    // `view` denied: nothing of the page is mounted (no tree, no reads, no assistant).
+    if (!this.roleView) return html`<div class="forbidden">${localizeDir(MSG.page.forbidden)}</div>`;
     return html`
       ${this.renderTopbar()}
       <ix-tabs .activeTabKey=${this.activeTab} @tabChange=${this.onTabChange}>

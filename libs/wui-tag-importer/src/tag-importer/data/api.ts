@@ -7,6 +7,8 @@
  * NodeSet2 XML parsing happens entirely in the browser (see the nodeset
  * adapter) and never hits this API.
  */
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
+
 import type { ApplyResult, ImportPlan } from '../core/plan.js';
 
 const BASE = '/api/tag-importer';
@@ -60,18 +62,22 @@ export interface BrowseNode {
 }
 
 async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+  // The WebUI token: the backend's role guard knows who calls (withAuth of wui-kit).
+  const res = await fetch(url, withAuth());
   const data = (await res.json()) as T & { ok?: boolean; error?: string };
   if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
 
 async function postJson<T>(url: string, body: object): Promise<T> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
+  const res = await fetch(
+    url,
+    withAuth({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+  );
   const data = (await res.json()) as T & { ok?: boolean; error?: string };
   if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
   return data;

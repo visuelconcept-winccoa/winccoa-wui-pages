@@ -16,6 +16,9 @@ const structureOf = (name, structure) =>
     : { name, type: elementType(structure) };
 
 const status = (code, message) => Object.assign(new Error(message), { status: code });
+/** An `AppSecurity_<module>` datapoint (system prefix allowed), and its `.assignments` element. */
+const APP_SECURITY_DP = /^(?:[^.:]+:)?AppSecurity_/i;
+const ROLE_ASSIGNMENTS = /^(?:[^.:]+:)?AppSecurity_[^.:]*\.assignments\.?(?::|$)/i;
 const declared = (fixtures, name) => fixtures?.types?.[name];
 
 export default {
@@ -40,9 +43,22 @@ export default {
   },
 
   'POST /api/para/dp/create': ({ body }) => ({ ok: true, dpName: body?.dpName, mock: true }),
-  'POST /api/para/dp/set': () => ({ ok: true, mock: true }),
-  'POST /api/para/dp/rename': ({ body }) => ({ ok: true, dpName: body?.newName, mock: true }),
-  'DELETE /api/para/dp/:name': ({ params }) => ({ ok: true, dpName: params.name, mock: true }),
+  // As the backend: Application Security data is refused (POST /api/app-security/assignments writes it).
+  'POST /api/para/dp/set': ({ body }) => {
+    const names = body?.dpeName !== undefined ? [body.dpeName] : Array.isArray(body?.dpeNames) ? body.dpeNames : [];
+    const blocked = names.find((name) => ROLE_ASSIGNMENTS.test(String(name)));
+    if (blocked) throw status(403, `forbidden: ${blocked} — Application Security data, written by POST /api/app-security/assignments only`);
+    return { ok: true, mock: true };
+  },
+  'POST /api/para/dp/rename': ({ body }) => {
+    const blocked = [body?.oldName, body?.newName].find((name) => APP_SECURITY_DP.test(String(name ?? '')));
+    if (blocked) throw status(403, `forbidden: ${blocked} — Application Security data`);
+    return { ok: true, dpName: body?.newName, mock: true };
+  },
+  'DELETE /api/para/dp/:name': ({ params }) => {
+    if (APP_SECURITY_DP.test(params.name)) throw status(403, `forbidden: ${params.name} — Application Security data`);
+    return { ok: true, dpName: params.name, mock: true };
+  },
 
   'GET /api/para/dpl/health': () => ({ ok: false, error: 'mock: no dplAscii manager' })
 };

@@ -47,12 +47,15 @@ import type {
   TestReadResult,
   WalkRequest
 } from './gateway.js';
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
+
 import { walkIntoBook as runWalk, walkS7PlusIntoBook as runS7PlusWalk } from './walk.js';
 
+/** Every call carries the WebUI token: the backend's role guard knows who calls (withAuth of wui-kit). */
 const BASE = '/api/eng';
 
 async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`);
+  const res = await fetch(`${BASE}${path}`, withAuth());
   if (!res.ok) throw new Error(`GET ${path} → HTTP ${res.status}`);
   return (await res.json()) as T;
 }
@@ -66,11 +69,14 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 }
 
 async function sendJson<T>(method: 'POST' | 'PUT', path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
+  const res = await fetch(
+    `${BASE}${path}`,
+    withAuth({
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+  );
   if (!res.ok) {
     // Surface the backend's own reason when it sent one (a validation refusal says
     // WHAT is wrong; "HTTP 400" does not).
@@ -124,7 +130,7 @@ export class HttpEngGateway implements EngGateway {
   }
 
   async deleteDevice(id: string): Promise<Device[]> {
-    const res = await fetch(`${BASE}/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const res = await fetch(`${BASE}/devices/${encodeURIComponent(id)}`, withAuth({ method: 'DELETE' }));
     if (!res.ok) throw new Error(`DELETE /devices/${id} → HTTP ${res.status}`);
     const { devices } = (await res.json()) as { devices: Device[] };
     return devices;
@@ -206,7 +212,7 @@ export class HttpEngGateway implements EngGateway {
   }
 
   async deleteBook(bookId: string): Promise<BookDeletion> {
-    const res = await fetch(`${BASE}/books/${encodeURIComponent(bookId)}`, { method: 'DELETE' });
+    const res = await fetch(`${BASE}/books/${encodeURIComponent(bookId)}`, withAuth({ method: 'DELETE' }));
     if (!res.ok) throw new Error(`DELETE /books/${bookId} → HTTP ${res.status}`);
     return (await res.json()) as BookDeletion;
   }
@@ -321,7 +327,7 @@ export class HttpEngGateway implements EngGateway {
   }
 
   async deleteModel(id: string): Promise<void> {
-    const res = await fetch(`${BASE}/models/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const res = await fetch(`${BASE}/models/${encodeURIComponent(id)}`, withAuth({ method: 'DELETE' }));
     if (!res.ok) throw new Error(`DELETE /models/${id} → HTTP ${res.status}`);
   }
 

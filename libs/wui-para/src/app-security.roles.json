@@ -23,11 +23,11 @@
     },
     {
       "id": "dpl-import",
-      "label": { "en_US.utf8": "DPL import/export", "fr.utf8": "Import/export DPL", "de.utf8": "DPL-Import/-Export" },
+      "label": { "en_US.utf8": "DPL import", "fr.utf8": "Import DPL", "de.utf8": "DPL-Import" },
       "description": {
-        "en_US.utf8": "ASCII DPL import into the project.",
-        "fr.utf8": "Import DPL ASCII dans le projet.",
-        "de.utf8": "ASCII-DPL-Import in das Projekt."
+        "en_US.utf8": "ASCII DPL import into the project. Exporting only needs View.",
+        "fr.utf8": "Import DPL ASCII dans le projet. L’export ne demande que Consulter.",
+        "de.utf8": "ASCII-DPL-Import in das Projekt. Der Export braucht nur Ansehen."
       }
     }
   ]

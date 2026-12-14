@@ -18,10 +18,11 @@ page itself.
 
 | Piece | Where | Job |
 | --- | --- | --- |
-| `AppSecurity_<module>` DP (type `AppSecurity_Module`) | one per module | `.roles` = declaration (written by the module), `.assignments` = `{role: [groups]}` (written ONLY by this page) |
+| `AppSecurity_<module>` DP (type `AppSecurity_Module`) | one per module | `.roles` = declaration (written by the module), `.assignments` = `{role: [groups]}` (written ONLY by `POST /api/app-security/assignments`, role `manage`) |
 | `hasRole$(module, role)` / `registerModuleRoles(decl)` | `@visuelconcept-winccoa/wui-kit/data/app-security.js` | live UI gating + self-registration at page load |
-| `/api/app-security` (`/me`, `/groups`) | webserver module | resolves the SESSION user + their OA groups server-side (`_Users`/`_Groups`) |
-| `requireRole(module, role)` | `libs/wui-app-security/backend/appSecurityGuard.ts` (listed in `wuiPage.backend.shared`, copied into each consuming module) | express middleware → 403 server-side |
+| `/api/app-security` (`/me`, `/groups`, `POST /assignments`) | webserver module | resolves the caller (WebUI token, else session) + their OA groups server-side (`_Users`/`_Groups`); the only writer of the assignments (role `manage`, WebUI token verified, anti-lockout) |
+| `requireRole(module, role)` | `libs/wui-app-security/backend/appSecurityGuard.ts` (listed in `wuiPage.backend.shared`, copied into each consuming module) | express middleware → 403 server-side; knows the caller from the WebUI token (`identityOf`) |
+| `withAuth(init)` / `authHeaders()` | `@visuelconcept-winccoa/wui-kit/data/auth.js` | adds the logged-in user's WebUI token to a page's call to a role-checked route |
 | Per-module fragment | `libs/wui-<page>/src/app-security.roles.json` (aggregated into `app-security-manifest.json` by wui-toolkit ≥ 0.5.0 at build) | single source of truth for a module's roles — feeds both self-registration and the "Discover modules" seeding; no central manifest |
 
 ## Install

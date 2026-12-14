@@ -5,6 +5,8 @@
  * Client of the Users backend (`/api/users`, bridged over MSA vRPC to the
  * usersService manager, which writes through WinCC OA's UserManagement).
  */
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
+
 import type { AdEntry, ConfigEntry, Health, ImportSettings, ImportStatus, ManualImportResult, UserSetting, UsersState } from '../types.js';
 
 const BASE = '/api/users';
@@ -29,7 +31,8 @@ export function isBridgeError(error: unknown): boolean {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  // The WebUI token: the backend's role guard knows who calls (withAuth of wui-kit).
+  const res = await fetch(url, withAuth(init));
   const data = (await res.json().catch(() => null)) as (T & { ok?: boolean; error?: string; errors?: string[] }) | null;
   if (!res.ok || data === null || data.ok === false) {
     const detail = data?.errors && data.errors.length > 1 ? ` (${data.errors.join(' · ')})` : '';

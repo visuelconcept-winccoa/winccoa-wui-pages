@@ -148,7 +148,7 @@ const HEARTBEAT_MS = 60 * 1000;
 /** ListLocal of one host, inside a ListManagers call. */
 const LIST_TIMEOUT_MS = 4000;
 /** Module version this agent ships with (package.json of wui-process-monitor; checked by a unit test). */
-const AGENT_VERSION = '0.4.0';
+const AGENT_VERSION = '0.4.1';
 /** When this agent started (Ping). */
 const STARTED_AT = new Date().toISOString();
 /** pmon check of Ping: one MGRLIST:LIST, well under the aggregator's ping timeout. */

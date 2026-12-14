@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 VISUEL CONCEPT
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// fleetGuard against a scripted WinCC OA: the CTRL token check (in place of
-// winccoa-manager), the directory and the assignments (in place of the
-// appSecurityGuard.ts copied at deploy time).
+// fleetGuard against a scripted WinCC OA: the caller (the WebUI token's user,
+// else the session), the directory and the assignments, in place of the
+// appSecurityGuard.ts copied at deploy time.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'ultimate-express';
@@ -18,18 +18,13 @@ const oa = vi.hoisted(() => ({
   failDirectory: false
 }));
 
-vi.mock('@winccoa/backend', () => ({ WsjServerGlobal: { winccoa: {} } }));
-vi.mock('winccoa-manager', () => ({
-  WinccoaCtrlType: { string: 'string' },
-  WinccoaCtrlScript: class {
-    start = async (_fn: string, [jwt]: string[]) => oa.tokens.get(jwt) ?? '';
-  }
-}));
 vi.mock('./appSecurityGuard', () => {
   const who = (username: string) => ({ username, userId: username ? 1 : -1, admin: false, groups: [] });
   return {
-    identityOf: async () => who(oa.session),
-    identityOfUsername: async (username: string) => who(username),
+    identityOf: async (req: { headers?: Record<string, string> }) => {
+      const jwt = /^Bearer\s+(\S+)$/i.exec(req.headers?.authorization ?? '')?.[1] ?? '';
+      return who(oa.tokens.get(jwt) || oa.session);
+    },
     roleAssignments: async () => {
       if (oa.failDirectory) throw new Error('directory unreadable');
       return oa.assigned;
