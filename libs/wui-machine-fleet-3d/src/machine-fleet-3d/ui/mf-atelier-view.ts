@@ -54,7 +54,7 @@ import {
   localizeDir,
   lockHolderMsg,
   lockLostMsg,
-  machineTypeLabel,
+  symbolTypeLabel,
   notSavedMsg,
   reloadAtelierLabel,
   remoteSaveMsg
@@ -938,7 +938,7 @@ export class MfAtelierView extends LitElement {
         <div class="detail__head">
           <span class="dot" style="background:${headColor}"></span>
           <ix-typography class="name" format="h3" title=${m.name}>${m.name}</ix-typography>
-          <ix-chip outline>${m.loc ?? machineTypeLabel(m.type)}</ix-chip>
+          <ix-chip outline>${m.loc ?? symbolTypeLabel(m)}</ix-chip>
           ${this.displayOnly
             ? nothing
             : html`<ix-icon-button ghost icon=${this.editable ? 'pen' : 'eye'} title=${this.editable ? localize(MSG.view.edit) : localize(MSG.view.viewOnly)} @click=${() => this.onEdit(m.id)}></ix-icon-button>`}
@@ -1113,6 +1113,7 @@ export class MfAtelierView extends LitElement {
             .mappings=${this.mappings}
             .thresholds=${this.thresholds}
             .glbResources=${this.glbResources}
+            .siteTypes=${this.siteSymbols.state === 'ok' ? this.siteSymbols.types : []}
             .billboardResources=${this.billboardResources}
             .dashboards=${this.dashboards}
             .aliAssets=${this.aliAssets}
@@ -1585,6 +1586,7 @@ export class MfAtelierView extends LitElement {
     const def: MachineDef = { ...source, name, id: keepId ? source.id : `machine-${Date.now()}`, x: 0, z: 0, toPlace: true };
     delete def.markerId;
     delete def.bubbleOffset;
+    delete def.bubbleOffsetScale;
     this.machines = [...this.machines, def];
     this.wizardOpen = false;
     this.rebuildMachines();
@@ -1608,7 +1610,10 @@ export class MfAtelierView extends LitElement {
   private onEdit(id: string): void {
     if (this.displayOnly) return;
     const m = this.machines.find((x) => x.id === id);
-    if (m) this.editing = { ...m, kpis: (m.kpis ?? []).map((k) => ({ ...k })) };
+    if (!m) return;
+    this.editing = { ...m, kpis: (m.kpis ?? []).map((k) => ({ ...k })) };
+    // The site's machine types offered by the dialog (#433), read with the site's machines when not yet read.
+    if (this.siteSymbols.state === 'none' || this.siteSymbols.state === 'error') void this.loadSiteSymbols();
   }
 
   private onMachineApply(machine: MachineDef): void {
@@ -1680,7 +1685,7 @@ export class MfAtelierView extends LitElement {
    */
   private onBubbleEdit(id: string, patch: BubblePatch, personal = false): void {
     if (personal) {
-      savePersonalBubble(this.atelier.id, id, { offset: patch.bubbleOffset, size: patch.bubbleSize });
+      savePersonalBubble(this.atelier.id, id, { offset: patch.bubbleOffset, offsetScale: patch.bubbleOffsetScale, size: patch.bubbleSize });
       return;
     }
     this.machines = this.machines.map((m) => {
@@ -1692,6 +1697,8 @@ export class MfAtelierView extends LitElement {
       else if (patch.bubbleSize !== undefined) next.bubbleSize = patch.bubbleSize;
       if (patch.bubbleOffset === null) delete next.bubbleOffset;
       else if (patch.bubbleOffset !== undefined) next.bubbleOffset = patch.bubbleOffset;
+      if (patch.bubbleOffsetScale === null) delete next.bubbleOffsetScale;
+      else if (patch.bubbleOffsetScale !== undefined) next.bubbleOffsetScale = patch.bubbleOffsetScale;
       return next;
     });
     this.scheduleSave();

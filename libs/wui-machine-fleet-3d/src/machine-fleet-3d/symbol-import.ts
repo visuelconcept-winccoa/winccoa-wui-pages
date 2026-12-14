@@ -17,7 +17,7 @@
  * one in place.
  * No dependency (tested by symbol-import.spec.ts).
  */
-import { NO_DATA_STATE, type MachineDef, type StateMapping } from '@visuelconcept-winccoa/wui-fleet-core/types.js';
+import { NO_DATA_STATE, readSiteType, type MachineDef, type StateMapping } from '@visuelconcept-winccoa/wui-fleet-core/types.js';
 import { MACHINE_TYPE_LABEL } from './machine-type-labels.js';
 import { uniqueName } from './symbol-names.js';
 
@@ -56,6 +56,10 @@ function readSymbol(raw: unknown, index: number): MachineDef | ImportError {
   const type = raw['type'] === undefined ? 'cabinet' : raw['type'];
   if (typeof type !== 'string' || !KNOWN_TYPES.has(type)) return { reason: 'symbol', index, detail: 'type', value: String(type) };
   const def = { ...raw, name, type, id: typeof raw['id'] === 'string' ? raw['id'].trim() : '' } as unknown as MachineDef;
+  // The site's machine type (winccoa-fra-msp-stma#433), kept only when it is one.
+  const siteType = readSiteType(raw['siteType']);
+  if (siteType) def.siteType = siteType;
+  else delete def.siteType;
   // Without both coordinates, the atelier places it.
   if (typeof raw['x'] !== 'number' || typeof raw['z'] !== 'number') {
     def.x = 0;
@@ -135,7 +139,7 @@ export function conflictOf(def: MachineDef, existing: readonly MachineDef[]): Ma
  * Fields of the symbol in place that a replacement keeps: where it is, whether it is still to place, and its
  * bubble's place and size (winccoa-fra-msp-stma#371).
  */
-const POSITION_FIELDS = ['x', 'y', 'z', 'rotationY', 'markerId', 'bubbleOffset', 'bubbleSize', 'bubbleScale', 'toPlace'] as const;
+const POSITION_FIELDS = ['x', 'y', 'z', 'rotationY', 'markerId', 'bubbleOffset', 'bubbleOffsetScale', 'bubbleSize', 'bubbleScale', 'toPlace'] as const;
 
 /**
  * Fields a workcenter's export defines (winccoa-fra-msp-stma#337): the machine's data — its state and the inputs of
@@ -158,8 +162,10 @@ export function isExportSource(source: ImportSource | null | undefined): boolean
 
 /**
  * The imported symbol replacing the one in place. From a workcenter's export (`fromExport`): the symbol in place
- * with the data of the export ({@link EXPORT_FIELDS}). Otherwise: the imported definition, at the position of the one
- * it replaces.
+ * with the data of the export ({@link EXPORT_FIELDS}), and, when the export gives the machine a type of the site,
+ * shown as that type again — its representation the export's, whatever was chosen in the atelier
+ * (winccoa-fra-msp-stma#433); without one, the representation of the atelier is kept. Otherwise: the imported
+ * definition, at the position of the one it replaces.
  */
 export function replacement(current: MachineDef, incoming: MachineDef, fromExport = false): MachineDef {
   if (fromExport) {
@@ -168,6 +174,10 @@ export function replacement(current: MachineDef, incoming: MachineDef, fromExpor
     for (const f of EXPORT_FIELDS) {
       if (src[f] === undefined) delete out[f];
       else out[f] = structuredClone(src[f]);
+    }
+    if (incoming.siteType) {
+      out['siteType'] = structuredClone(incoming.siteType);
+      out['type'] = incoming.type;
     }
     return out as unknown as MachineDef;
   }
@@ -226,6 +236,7 @@ export function applyImport(
     const def: MachineDef = { ...src, id, name: uniqueName(src.name, out), x: 0, z: 0, toPlace: true };
     delete def.markerId;
     delete def.bubbleOffset;
+    delete def.bubbleOffsetScale;
     out = [...out, def];
     focus ??= id;
   }

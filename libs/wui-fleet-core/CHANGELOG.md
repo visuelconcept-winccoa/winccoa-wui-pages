@@ -3,8 +3,14 @@
 
 # Changelog — @visuelconcept-winccoa/wui-fleet-core
 
-## 0.3.3 — unreleased
+## 0.4.0 — unreleased
 
+- **A machine type of the site** (winccoa-fra-msp-stma#433): `MachineDef.siteType` (`SiteMachineType`: code, label, 3D
+  model) — the type the site's organisation gives the machine, or one chosen among the site's types in the symbol
+  dialog — and `readSiteType`, which reads one from an export or a stored symbol.
+- **A bubble's offset follows the zoom** (winccoa-fra-msp-stma#436): `MachineDef.bubbleOffsetScale` and
+  `PersonalBubble.offsetScale`, the scale (pixels per metre at the machine) a bubble's offset was set at;
+  `savePersonalBubble` keeps it with a new offset and removes it with the offset.
 - **A non-producing period shorter than a second is no stop** (winccoa-fra-msp-stma#385, `engine.ts`: `STOP_FLOOR_MS`):
   `nonProductionIntervals` leaves it out whatever the machine's minimum stop, and `shortStopIntervals` gives it with the
   stops shorter than that minimum (drawn as production on a machine's Gantt). A state recorded for an instant at a

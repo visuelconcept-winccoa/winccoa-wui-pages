@@ -6,11 +6,13 @@
  * the module no longer keeps (winccoa-fra-msp-stma#349): the site declares, in the module settings
  * (`siteSymbolsUrl`), a path of its web server answering a GET with `{ ok, text, data, groups? }` — `data` a
  * `machine-fleet-symbols` file (as a workcenter's export, #337) holding every machine of the site, `groups` the label
- * of each workcenter by its datapoint, to list the machines by workcenter. Read with the user's token, a time limit
+ * of each workcenter by its datapoint, to list the machines by workcenter; `data.types`, the machine types of the site
+ * the symbol dialog offers (winccoa-fra-msp-stma#433). Read with the user's token, a time limit
  * and an explicit error (never a wait without end); never throws.
  */
 import { parseSymbolImport } from '../symbol-import.js';
-import type { MachineDef, StateMapping } from '../types.js';
+import { readSiteType } from '@visuelconcept-winccoa/wui-fleet-core/types.js';
+import type { MachineDef, SiteMachineType, StateMapping } from '../types.js';
 
 export const SITE_SYMBOLS_TIMEOUT_MS = 15_000;
 
@@ -18,7 +20,7 @@ export type SiteSymbols =
   | { state: 'none' }
   | { state: 'loading' }
   | { state: 'error'; text: string }
-  | { state: 'ok'; symbols: MachineDef[]; mappings: StateMapping[]; groups: Record<string, string> };
+  | { state: 'ok'; symbols: MachineDef[]; mappings: StateMapping[]; groups: Record<string, string>; types: SiteMachineType[] };
 
 /** The answer of the site's route, read: its machines, or why there are none. */
 export function readSiteSymbols(status: number, body: unknown): SiteSymbols {
@@ -28,10 +30,11 @@ export function readSiteSymbols(status: number, body: unknown): SiteSymbols {
   if (!b) return { state: 'error', text: `unreadable answer (HTTP ${status})` };
   const text = typeof b['text'] === 'string' ? b['text'] : '';
   if (b['ok'] !== true) return { state: 'error', text: text || `HTTP ${status}` };
+  const types = siteTypesOf(b['data']);
   const parsed = parseSymbolImport(JSON.stringify(b['data'] ?? null));
   if (!parsed.ok) {
     // A site without any machine answers an empty list: nothing to offer, not an error.
-    if (parsed.reason === 'noSymbol') return { state: 'ok', symbols: [], mappings: [], groups: {} };
+    if (parsed.reason === 'noSymbol') return { state: 'ok', symbols: [], mappings: [], groups: {}, types };
     return { state: 'error', text: `not a machine-fleet-symbols file (${parsed.reason})` };
   }
   const groups: Record<string, string> = {};
@@ -39,7 +42,19 @@ export function readSiteSymbols(status: number, body: unknown): SiteSymbols {
   if (g && typeof g === 'object' && !Array.isArray(g)) {
     for (const [k, v] of Object.entries(g as Record<string, unknown>)) if (typeof v === 'string' && v.trim()) groups[k] = v.trim();
   }
-  return { state: 'ok', symbols: parsed.symbols, mappings: parsed.mappings, groups };
+  return { state: 'ok', symbols: parsed.symbols, mappings: parsed.mappings, groups, types };
+}
+
+/** The machine types of the site (winccoa-fra-msp-stma#433), offered by the symbol dialog: `types` of its file. */
+function siteTypesOf(data: unknown): SiteMachineType[] {
+  const raw = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>)['types'] : null;
+  if (!Array.isArray(raw)) return [];
+  const out: SiteMachineType[] = [];
+  for (const r of raw) {
+    const t = readSiteType(r);
+    if (t && !out.some((x) => x.key === t.key)) out.push(t);
+  }
+  return out;
 }
 
 /** The site's machines, from the path its settings declare ('' or absent: none declared). */

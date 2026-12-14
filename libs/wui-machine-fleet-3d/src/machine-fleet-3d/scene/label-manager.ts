@@ -9,13 +9,13 @@
  *  - a **bubble** card (name / state badge / stop cause / KPIs); and
  *  - a thin **leader line** connecting the dot to its bubble.
  *
- * Each bubble sits right above its machine (#55); bubbles are decluttered every frame (a
- * greedy search of the nearest free spot, upward first, then sideways) so they never overlap,
- * and a leader is drawn only for a bubble moved away from its machine, to the edge of the bubble that
- * faces it (leader-end.ts). Far machines collapse to the dot only. In edit mode a bubble can be dragged to
- * a spot of its own and resized (#59) — its box, not its text, which keeps its size; in hover mode a bubble
- * shows only while the pointer is over its machine (#56), also with the machine labels hidden
- * (label-visibility.ts, winccoa-fra-msp-stma#378).
+ * Each bubble sits right above its machine (#55), else on the nearest free spot (upward first, then sideways), and
+ * keeps that spot while it stays mostly visible and uncovered (bubble-layout.ts, winccoa-fra-msp-stma#436): a resized
+ * view, a moved camera or new data no longer make the bubbles jump. A leader is drawn only for a bubble moved away from
+ * its machine, to the edge of the bubble that faces it (leader-end.ts). Far machines collapse to the dot only. In edit
+ * mode a bubble can be dragged to a spot of its own, which follows the zoom (#436), and resized (#59) — its box, not
+ * its text, which keeps its size; in hover mode a bubble shows only while the pointer is over its machine (#56), also
+ * with the machine labels hidden (label-visibility.ts, winccoa-fra-msp-stma#378).
  */
 import { Vector3, type Camera } from 'three';
 import {
@@ -40,6 +40,7 @@ import {
 import { MSG, localize } from '../i18n.js';
 import { leaderEnd } from './leader-end.js';
 import { labelsActive, labelVisibility } from './label-visibility.js';
+import { clampRect, offsetFactor, offsetScale, placeAutoBubbles, type AutoBubble, type Rect, type SpotMemory } from './bubble-layout.js';
 import type { PersonalBubble } from '@visuelconcept-winccoa/wui-fleet-core/bubble-prefs.js';
 
 /** What the bubbles need to know about the atelier's states. */
@@ -53,24 +54,11 @@ interface StateInfo {
  * that its whole view still shows the bubbles. */
 const BUBBLE_MAX_DIST = 280;
 const BUBBLE_DIST_PER_SPAN = 2;
-/** Gap (px) the dot sits below the bubble's bottom edge, and between bubbles. */
-const LEADER_LEN = 16;
-const DECLUTTER_GAP = 6;
 /** A third larger than the first 152 × 40 px bubbles (#59). */
 const DEFAULT_BUBBLE_W = 203;
 const DEFAULT_BUBBLE_H = 53;
-const EDGE_PAD = 2;
 /** Half-size (px) of a machine's dot, kept clear of the other bubbles. */
 const DOT_R = 7;
-/** Candidate spots of a bubble around its own (half-width column steps, row steps up; a
- * negative row is below the machine), cheapest first: up costs less than sideways, below the
- * machine the most — so bubbles stay above their machine whenever there is room. */
-const SPOTS: [number, number][] = (() => {
-  const out: [number, number][] = [];
-  for (let i = -4; i <= 4; i++) for (let j = -3; j <= 5; j++) out.push([i, j]);
-  const cost = ([i, j]: [number, number]): number => Math.abs(i) * 1.6 + (j >= 0 ? j : 4 - j * 2);
-  return out.sort((a, b) => cost(a) - cost(b));
-})();
 /** Pointer travel (px) under which a press on a bubble in edit mode is a click, not a drag. */
 const CLICK_SLOP_PX = 4;
 /** Delay (ms) before a hover-mode bubble hides once the pointer has left it. */
@@ -86,9 +74,14 @@ const LINE_KPI_CLS = 'mf-label__kpi-line';
 const TO_PLACE_CLS = 'mf-label__to-place';
 const DOT_TO_PLACE_CLS = 'mf-dot--to-place';
 
-/** A bubble moved or resized by hand, or back to automatic (null), as the atelier saves it (#59). */
+/**
+ * A bubble moved or resized by hand, or back to automatic (null), as the atelier saves it (#59). A new `bubbleOffset`
+ * comes with `bubbleOffsetScale`, the scale (pixels per metre at the machine) it was set at, so that it follows the
+ * zoom (winccoa-fra-msp-stma#436).
+ */
 export interface BubblePatch {
   bubbleOffset?: [number, number] | null;
+  bubbleOffsetScale?: number | null;
   bubbleSize?: [number, number] | null;
   bubbleScale?: number | null;
 }
@@ -132,23 +125,20 @@ interface LabelEntry {
   nameEl: HTMLElement;
   /** Single ordered container for all visible info lines (order = Affichage tab). */
   linesEl: HTMLElement;
-  /** Placed by hand: offset (px) of the bubble's bottom centre from the dot; null = automatic. */
+  /** Placed by hand: offset (px) of the bubble's bottom centre from the dot, at `offsetScale`; null = automatic. */
   offset: [number, number] | null;
-  /** Where the bubble was last drawn (bottom centre) and its dot, for a drag in edit mode. */
-  lastBox?: { cx: number; bottom: number; ax: number; ay: number };
+  /** The scale (px per metre at the machine) `offset` was set at (#436); null for an offset saved before. */
+  offsetScale: number | null;
+  /** Where the bubble was last drawn (bottom centre), its dot and the scale there, for a drag in edit mode. */
+  lastBox?: { cx: number; bottom: number; ax: number; ay: number; scale: number };
 }
 
 interface Placeable {
   entry: LabelEntry;
   ax: number;
   ay: number;
-}
-
-interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+  /** Pixels per metre at the machine (#436): what the offset of a bubble placed by hand follows. */
+  scale: number;
 }
 
 /** A bubble line: text + CSS class (by item kind) + optional colour. */
@@ -221,21 +211,6 @@ function formatKpi(kpi: Kpi | undefined): string {
   return kpi.unit ? `${num} ${kpi.unit}` : num;
 }
 
-function overlapArea(a: Rect, b: Rect): number {
-  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
-  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
-  return w > 0 && h > 0 ? w * h : 1;
-}
-
-function rectsOverlap(a: Rect, b: Rect, gap: number): boolean {
-  return !(
-    a.x + a.w + gap < b.x ||
-    b.x + b.w + gap < a.x ||
-    a.y + a.h + gap < b.y ||
-    b.y + b.h + gap < a.y
-  );
-}
-
 export class LabelManager {
   private entries: LabelEntry[] = [];
   private enabled = true;
@@ -243,6 +218,14 @@ export class LabelManager {
   /** Machines left out by the filter bar: no bubble, no dot. */
   private filteredOut: ReadonlySet<string> = new Set();
   private readonly anchor = new Vector3();
+  private readonly probe = new Vector3();
+  /** The spot each automatic bubble keeps, by machine id (#436), across frames and rebuilt bubbles. */
+  private readonly spots = new Map<string, SpotMemory>();
+  /**
+   * Offsets saved before #436, without their scale: the scale they were first shown at in this view, by machine and
+   * offset, so that they show where they were set and then follow the zoom.
+   */
+  private readonly legacyScales = new Map<string, number>();
   private buildingBounds: BuildingBounds | null = null;
   /** State/overlay colours (from the atelier's mapping), with defaults. */
   private stateColors: Record<StateColorKey, string> = DEFAULT_STATE_COLOR_MAP;
@@ -291,6 +274,8 @@ export class LabelManager {
 
   setMachines(machines: Machine[]): void {
     this.clearEntries();
+    const ids = new Set(machines.map((m) => m.id));
+    for (const id of [...this.spots.keys()]) if (!ids.has(id)) this.spots.delete(id);
     for (const machine of machines) {
       if (machine.suppressLabel) continue;
       // Hidden until a frame places it: labels and hover mode off, no frame does, and a rebuilt bubble (an atelier
@@ -337,7 +322,9 @@ export class LabelManager {
   /** The bubble as shown (#400): in edit mode the atelier's; otherwise the viewer's own, part by part, where they set one. */
   private applyBubble(entry: LabelEntry): void {
     const own = this.personalOf(entry);
-    entry.offset = own?.offset ?? entry.machine.bubbleOffset ?? null;
+    const machine = entry.machine;
+    entry.offset = own?.offset ?? machine.bubbleOffset ?? null;
+    entry.offsetScale = (own?.offset ? offsetScale(own.offsetScale) : offsetScale(machine.bubbleOffsetScale)) ?? null;
     applyBubbleSize(entry.el, own?.size ? { bubbleSize: own.size } : entry.machine);
     entry.el.classList.toggle('mf-label--manual', this.isCustom(entry));
     entry.el.classList.toggle('mf-label--personal', !this.editMode && this.personalEdits);
@@ -432,7 +419,7 @@ export class LabelManager {
     resetEl.title = localize(MSG.bubble.reset);
     el.append(nameEl, linesEl, resizeEl, resetEl);
     this.overlay.append(leaderEl, dotEl, el);
-    const entry: LabelEntry = { machine, el, dotEl, leaderEl, nameEl, linesEl, offset: machine.bubbleOffset ?? null };
+    const entry: LabelEntry = { machine, el, dotEl, leaderEl, nameEl, linesEl, offset: null, offsetScale: null };
     this.applyBubble(entry);
     // Edit mode: the atelier's bubble; outside it, the viewer's own (#400) — a click without moving selects either way.
     el.addEventListener('pointerdown', (e) => (this.editMode || this.personalEdits ? this.dragBubble(entry, e) : onPick(e)));
@@ -444,15 +431,16 @@ export class LabelManager {
         // The viewer's own bubble dropped: the atelier's shows again (#400).
         this.personal.delete(machine.id);
         this.applyBubble(entry);
-        this.onBubbleEdit?.(machine.id, { bubbleOffset: null, bubbleSize: null }, true);
+        this.onBubbleEdit?.(machine.id, { bubbleOffset: null, bubbleOffsetScale: null, bubbleSize: null }, true);
         return;
       }
       entry.offset = null;
       delete machine.bubbleOffset;
+      delete machine.bubbleOffsetScale;
       delete machine.bubbleScale;
       delete machine.bubbleSize;
       this.applyBubble(entry);
-      this.onBubbleEdit?.(machine.id, { bubbleOffset: null, bubbleScale: null, bubbleSize: null }, false);
+      this.onBubbleEdit?.(machine.id, { bubbleOffset: null, bubbleOffsetScale: null, bubbleScale: null, bubbleSize: null }, false);
     });
     return entry;
   }
@@ -462,10 +450,21 @@ export class LabelManager {
     return entry.offset !== null || (own?.size ? own.size : bubbleBox(entry.machine)) !== null;
   }
 
-  /** A bubble moved or resized: the atelier's in edit mode, else the viewer's own (#400), kept here and told. */
-  private bubbleEdited(entry: LabelEntry, patch: { bubbleOffset?: [number, number]; bubbleSize?: [number, number] }): void {
+  /**
+   * A bubble moved or resized: the atelier's in edit mode, else the viewer's own (#400), kept here and told. A moved
+   * bubble's offset comes with the scale it was set at (#436).
+   */
+  private bubbleEdited(
+    entry: LabelEntry,
+    patch: { bubbleOffset?: [number, number]; bubbleOffsetScale?: number; bubbleSize?: [number, number] }
+  ): void {
     if (this.editMode) {
-      if (patch.bubbleOffset) entry.machine.bubbleOffset = patch.bubbleOffset;
+      if (patch.bubbleOffset) {
+        const machine = entry.machine;
+        machine.bubbleOffset = patch.bubbleOffset;
+        if (patch.bubbleOffsetScale) machine.bubbleOffsetScale = patch.bubbleOffsetScale;
+        else delete machine.bubbleOffsetScale;
+      }
       if (patch.bubbleSize) {
         entry.machine.bubbleSize = patch.bubbleSize;
         delete entry.machine.bubbleScale;
@@ -475,14 +474,18 @@ export class LabelManager {
       return;
     }
     const own = { ...this.personal.get(entry.machine.id) };
-    if (patch.bubbleOffset) own.offset = patch.bubbleOffset;
+    if (patch.bubbleOffset) {
+      own.offset = patch.bubbleOffset;
+      if (patch.bubbleOffsetScale) own.offsetScale = patch.bubbleOffsetScale;
+      else delete own.offsetScale;
+    }
     if (patch.bubbleSize) own.size = patch.bubbleSize;
     this.personal.set(entry.machine.id, own);
     this.applyBubble(entry);
     this.onBubbleEdit?.(entry.machine.id, patch, true);
   }
 
-  /** Edit mode: drag a bubble to a spot of its own (offset from its dot, kept at any zoom). */
+  /** Edit mode: drag a bubble to a spot of its own (offset from its dot at the current scale, following the zoom: #436). */
   private dragBubble(entry: LabelEntry, down: PointerEvent): void {
     if (down.button !== 0) return;
     down.stopPropagation();
@@ -495,8 +498,9 @@ export class LabelManager {
       const dy = e.clientY - down.clientY;
       if (!moved && Math.hypot(dx, dy) < CLICK_SLOP_PX) return;
       moved = true;
-      // Offset of the bubble's bottom centre from the dot.
+      // Offset of the bubble's bottom centre from the dot, as shown now: at the current scale.
       entry.offset = [Math.round(start.cx + dx - start.ax), Math.round(start.bottom + dy - start.ay)];
+      entry.offsetScale = offsetScale(start.scale) ?? null;
     };
     const up = (): void => {
       window.removeEventListener('pointermove', move);
@@ -505,7 +509,7 @@ export class LabelManager {
         this.onSelect(entry.machine.id);
         return;
       }
-      if (entry.offset) this.bubbleEdited(entry, { bubbleOffset: entry.offset });
+      if (entry.offset) this.bubbleEdited(entry, { bubbleOffset: entry.offset, bubbleOffsetScale: entry.offsetScale ?? undefined });
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -609,7 +613,18 @@ export class LabelManager {
     // "À placer" heads the bubble, as text (not only a colour), whatever the configuration.
     if (machine.toPlace) lines.unshift({ text: localize(MSG.toPlace.label), cls: TO_PLACE_CLS });
     this.renderLines(entry.linesEl, lines);
-    return { entry, ax, ay };
+    return { entry, ax, ay, scale: this.pixelsPerMetre(camera, projected.x, projected.y, width, height) };
+  }
+
+  /**
+   * Pixels per metre at the anchor just projected (`px`, `py`: its normalised position): the screen length of one
+   * metre along the camera's up axis there — the scale the offset of a bubble placed by hand follows (#436), in
+   * perspective (by the distance) as in the 2D view (by the zoom).
+   */
+  // eslint-disable-next-line max-params -- the camera, the projected anchor and the viewport
+  private pixelsPerMetre(camera: Camera, px: number, py: number, width: number, height: number): number {
+    this.probe.set(0, 1, 0).applyQuaternion(camera.quaternion).add(this.anchor).project(camera);
+    return Math.hypot(((this.probe.x - px) * width) / 2, ((this.probe.y - py) * height) / 2);
   }
 
   /** Camera distance beyond which only the dots are shown, by the building's size. */
@@ -648,52 +663,45 @@ export class LabelManager {
   }
 
   /**
-   * Each bubble right above its machine (#55). Bubbles placed by hand go first, at their own
-   * spot; then, nearest machines first (lowest on screen), each takes the cheapest free spot
-   * around its own: straight above, else higher, else sideways (SPOTS). A leader joins the dot
-   * to a bubble moved away from its machine.
+   * Each bubble right above its machine (#55). Bubbles placed by hand go first, at their own spot, their offset
+   * following the zoom (#436); then the automatic ones, each keeping its spot while it can, else taking the cheapest
+   * free one around its machine (bubble-layout.ts `placeAutoBubbles`, #436). A leader joins the dot to a bubble moved
+   * away from its machine.
    */
   private placeBubbles(placeable: Placeable[], width: number, height: number): void {
     // The machines' dots are obstacles too: a bubble does not hide another machine's dot.
-    const dots: Rect[] = placeable.map((p) => ({ x: p.ax - DOT_R, y: p.ay - DOT_R, w: 2 * DOT_R, h: 2 * DOT_R }));
-    const placed: Rect[] = [...dots];
-    const auto: Placeable[] = [];
+    const placed: Rect[] = placeable.map((p) => ({ x: p.ax - DOT_R, y: p.ay - DOT_R, w: 2 * DOT_R, h: 2 * DOT_R }));
+    const auto: AutoBubble[] = [];
+    const byId = new Map<string, Placeable>();
     for (const item of placeable) {
       const off = item.entry.offset;
+      const { w, h } = this.size(item.entry);
       if (!off) {
-        auto.push(item);
+        auto.push({ id: item.entry.machine.id, ax: item.ax, ay: item.ay, w, h });
+        byId.set(item.entry.machine.id, item);
         continue;
       }
-      const { w, h } = this.size(item.entry);
-      const r = this.clampRect(item.ax + off[0] - w / 2, item.ay + off[1] - h, w, h, width, height);
+      const f = offsetFactor(item.scale, this.offsetScaleOf(item.entry, item.scale));
+      const r = clampRect(item.ax + off[0] * f - w / 2, item.ay + off[1] * f - h, w, h, width, height);
       placed.push(r);
       this.setBox(item, r, true);
     }
-    auto.sort((a, b) => b.ay - a.ay);
-    for (const item of auto) {
-      const { w, h } = this.size(item.entry);
-      const x0 = item.ax - w / 2;
-      const y0 = item.ay - LEADER_LEN - h;
-      // The first free spot; none free (a crowded view): the one the others cover the least.
-      let best: Rect | null = null;
-      let bestCover = Infinity;
-      for (const [i, j] of SPOTS) {
-        const r = this.clampRect(x0 + i * (w / 2 + DECLUTTER_GAP), y0 - j * (h + DECLUTTER_GAP), w, h, width, height);
-        let cover = 0;
-        for (const p of placed) if (rectsOverlap(r, p, DECLUTTER_GAP)) cover += overlapArea(r, p);
-        if (cover === 0) {
-          best = r;
-          break;
-        }
-        if (cover < bestCover) {
-          bestCover = cover;
-          best = r;
-        }
-      }
-      const r = best ?? this.clampRect(x0, y0, w, h, width, height);
-      placed.push(r);
-      this.setBox(item, r, r.x !== x0 || r.y !== y0);
+    for (const [id, place] of placeAutoBubbles(auto, placed, this.spots, width, height)) {
+      const item = byId.get(id);
+      if (item) this.setBox(item, place.r, place.moved);
     }
+  }
+
+  /**
+   * The scale a bubble's offset was set at: the saved one, else (an offset saved before #436) the scale it is first
+   * shown at, remembered — it shows where it was set, then follows the zoom.
+   */
+  private offsetScaleOf(entry: LabelEntry, now: number): number {
+    if (entry.offsetScale) return entry.offsetScale;
+    const key = `${entry.machine.id}|${entry.offset?.join(',')}|${this.personalOf(entry)?.offset ? 'own' : 'atelier'}`;
+    let s = this.legacyScales.get(key);
+    if (s === undefined && now > 0) this.legacyScales.set(key, (s = now));
+    return s ?? now;
   }
 
   private size(entry: LabelEntry): { w: number; h: number } {
@@ -704,21 +712,11 @@ export class LabelManager {
     };
   }
 
-  // eslint-disable-next-line max-params -- a rect and the viewport it is kept in
-  private clampRect(x: number, y: number, w: number, h: number, width: number, height: number): Rect {
-    return {
-      x: Math.max(EDGE_PAD, Math.min(x, width - w - EDGE_PAD)),
-      y: Math.max(EDGE_PAD, Math.min(y, height - h - EDGE_PAD)),
-      w,
-      h
-    };
-  }
-
   /** Put the bubble at `r`; when `moved` away, a leader from the dot to the edge of the bubble that faces it. */
   private setBox(item: Placeable, r: Rect, moved: boolean): void {
     const { entry, ax, ay } = item;
     entry.el.style.transform = `translate(${r.x}px, ${r.y}px)`;
-    entry.lastBox = { cx: r.x + r.w / 2, bottom: r.y + r.h, ax, ay };
+    entry.lastBox = { cx: r.x + r.w / 2, bottom: r.y + r.h, ax, ay, scale: item.scale };
     const end = moved ? leaderEnd(r, ax, ay) : null;
     if (end) this.drawLeader(entry, ax, ay, end[0], end[1]);
     else entry.leaderEl.style.display = HIDDEN;

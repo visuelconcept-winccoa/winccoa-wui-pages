@@ -125,6 +125,31 @@ describe('symbol import — adding to an atelier', () => {
     expect(JSON.stringify(r)).not.toContain('SUP_');
   });
 
+  it('an update from the site shows the symbol as its type of the site again (winccoa-fra-msp-stma#433)', () => {
+    const POTENCE = { key: 'POTENCE', label: 'Potence de soudage', model: '/data/dashboard-wc/organisation/modeles/potence.glb' };
+    const before = sym({ type: 'glb', glbUrl: 'dp:MachineFleet3D_Glb_a', color: '#123456', x: 12, z: -3, bubbleOffset: [5, -40] });
+    const r = replacement(before, sym({ type: 'cabinet', siteType: POTENCE, familyGlbUrl: POTENCE.model }), true);
+    // The site's type wins over the representation chosen in the atelier; the rest of the atelier's settings stay.
+    expect(r).toMatchObject({ type: 'cabinet', siteType: POTENCE, familyGlbUrl: POTENCE.model, color: '#123456', x: 12, z: -3, bubbleOffset: [5, -40] });
+    // Without a type of the site, the atelier's representation and its own type stay.
+    const local = sym({ type: 'four', siteType: { key: 'FOUR', label: 'Four', model: '' } });
+    expect(replacement(local, sym({ type: 'cabinet' }), true)).toMatchObject({ type: 'four', siteType: { key: 'FOUR' } });
+    expect(replacement(sym({ type: 'robot' }), sym({ type: 'cabinet' }), true).type).toBe('robot');
+  });
+
+  it('reads the type of the site of an imported symbol, only when it is one (winccoa-fra-msp-stma#433)', () => {
+    const r = parseSymbolImport(JSON.stringify([
+      { id: 'A', name: 'A', siteType: { key: 'POTENCE', label: 'Potence', model: 'dp:MachineFleet3D_Glb_p' } },
+      { id: 'B', name: 'B', siteType: { label: 'sans code' } },
+      { id: 'C', name: 'C', siteType: { key: 'NU' } }
+    ]));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.symbols[0].siteType).toEqual({ key: 'POTENCE', label: 'Potence', model: 'dp:MachineFleet3D_Glb_p' });
+    expect('siteType' in r.symbols[1]).toBe(false);
+    expect(r.symbols[2].siteType).toEqual({ key: 'NU', label: 'NU', model: '' });
+  });
+
   it('only a workcenter or site export replaces data alone; every export field is a symbol field', () => {
     expect(isExportSource({ kind: 'workcenter', code: 'A' })).toBe(true);
     expect(isExportSource({ kind: 'site' })).toBe(true);

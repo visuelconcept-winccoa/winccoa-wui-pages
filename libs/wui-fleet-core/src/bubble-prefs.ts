@@ -43,11 +43,19 @@ export interface AtelierViewPrefs {
 
 /**
  * A viewer's own bubble of a machine (winccoa-fra-msp-stma#400): its offset from the machine's dot and its box size,
- * in pixels, as the atelier's `bubbleOffset` / `bubbleSize`; an absent part keeps the atelier's.
+ * in pixels, as the atelier's `bubbleOffset` / `bubbleSize`; an absent part keeps the atelier's. `offsetScale`: the
+ * scale (pixels per metre at the machine) the offset was set at, so that it follows the zoom (winccoa-fra-msp-stma#436),
+ * as the atelier's `bubbleOffsetScale`; absent for an offset set before.
  */
 export interface PersonalBubble {
   offset?: [number, number];
+  offsetScale?: number;
   size?: [number, number];
+}
+
+/** A usable scale (pixels per metre), rounded to the hundredth, or null. */
+function scale(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : null;
 }
 
 /** Two finite numbers, rounded to the pixel, or null. */
@@ -64,7 +72,8 @@ function readBubbles(v: unknown): Record<string, PersonalBubble> {
     const offset = pair((raw as Record<string, unknown>)['offset']);
     const size = pair((raw as Record<string, unknown>)['size']);
     if (!offset && !size) continue;
-    out[id] = { ...(offset ? { offset } : {}), ...(size ? { size } : {}) };
+    const offsetScale = offset ? scale((raw as Record<string, unknown>)['offsetScale']) : null;
+    out[id] = { ...(offset ? { offset } : {}), ...(offsetScale ? { offsetScale } : {}), ...(size ? { size } : {}) };
   }
   return out;
 }
@@ -156,17 +165,25 @@ export function loadPersonalBubbles(atelierId: string): Record<string, PersonalB
 
 /**
  * Remember the viewer's own bubble of a machine (winccoa-fra-msp-stma#400): `offset` / `size` set it, `null` takes that
- * part back to the atelier's; a machine left with neither is dropped. The other machines and parts are kept.
+ * part back to the atelier's; a machine left with neither is dropped. The other machines and parts are kept. A new
+ * `offset` comes with the scale it was set at (`offsetScale`, winccoa-fra-msp-stma#436), dropped with it.
  */
 export function savePersonalBubble(
   atelierId: string,
   machineId: string,
-  change: { offset?: [number, number] | null; size?: [number, number] | null }
+  change: { offset?: [number, number] | null; offsetScale?: number | null; size?: [number, number] | null }
 ): Record<string, PersonalBubble> {
   const bubbles = loadPersonalBubbles(atelierId);
   const next: PersonalBubble = { ...bubbles[machineId] };
-  if (change.offset === null) delete next.offset;
-  else if (change.offset !== undefined) next.offset = change.offset;
+  if (change.offset === null) {
+    delete next.offset;
+    delete next.offsetScale;
+  } else if (change.offset !== undefined) {
+    next.offset = change.offset;
+    const s = scale(change.offsetScale);
+    if (s) next.offsetScale = s;
+    else delete next.offsetScale;
+  }
   if (change.size === null) delete next.size;
   else if (change.size !== undefined) next.size = change.size;
   if (next.offset || next.size) bubbles[machineId] = next;

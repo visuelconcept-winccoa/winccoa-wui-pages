@@ -44,6 +44,7 @@ import {
   type MachineKpi,
   type MachineProcess,
   type MachineType,
+  type SiteMachineType,
   type PortiqueSize,
   placeFromMarker,
   type PlacementMarker,
@@ -59,6 +60,7 @@ import { dialogStyles } from './dialog-styles.js';
 import { overlayClicked, overlayDown } from '@visuelconcept-winccoa/wui-fleet-core/ui/overlay-dismiss.js';
 import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang-string.js';
 import { MSG, localize, localizeDir, linkFallbackMsg, dashboardLinksHintMsg, machineTypeLabel } from '../i18n.js';
+import { siteTypeOptions, typeChoicePatch, typeChoiceValue } from '../site-type-choice.js';
 import { nameTaken } from '../symbol-names.js';
 import { dashboardTicks, isProcessSlot, type DashboardDisplayEntry } from '../dashboard-lines.js';
 import { SYMBOL_SCALE_MAX, SYMBOL_SCALE_MIN, storedScale, symbolScale, type ScaledMachineDef } from '../symbol-scale.js';
@@ -126,6 +128,8 @@ export class MfMachineDialog extends LitElement {
   /** Placement markers of the atelier, to place the machine from one (SDS 2.2 SL-IMP-02). */
   @property({ attribute: false }) markers: PlacementMarker[] = [];
   @property({ attribute: false }) glbResources: GlbResource[] = [];
+  /** Machine types of the site (winccoa-fra-msp-stma#433), offered before the representations. */
+  @property({ attribute: false }) siteTypes: SiteMachineType[] = [];
   @property({ attribute: false }) billboardResources: GlbResource[] = [];
   @property({ attribute: false }) dashboards: DashboardOption[] = [];
   /** Assets from the Asset Lifecycle Intelligence module, for the État-tab link. */
@@ -550,6 +554,8 @@ export class MfMachineDialog extends LitElement {
 
   private renderIdentity(): TemplateResult {
     const m = this.working;
+    // The site's types first (#433), the symbol's own kept when the site no longer serves it.
+    const siteTypes = siteTypeOptions(this.siteTypes, m.siteType);
     return html`
       <div class="subhead">${localizeDir(MSG.machineDialog.identity)}</div>
       <div class="grid2">
@@ -562,9 +568,10 @@ export class MfMachineDialog extends LitElement {
         ></ix-input>
         <ix-select
           label=${localize(MSG.machineDialog.fieldType)}
-          .value=${m.type}
-          @valueChange=${(e: IxValueEvent) => this.patch({ type: e.detail as MachineType })}
+          .value=${typeChoiceValue(m)}
+          @valueChange=${(e: IxValueEvent) => this.patch(typeChoicePatch(String(e.detail), siteTypes))}
         >
+          ${siteTypes.map((t) => html`<ix-select-item label=${t.label} value=${typeChoiceValue({ type: m.type, siteType: t })}></ix-select-item>`)}
           ${MACHINE_TYPES.map((t) => html`<ix-select-item label=${machineTypeLabel(t)} value=${t}></ix-select-item>`)}
         </ix-select>
         <ix-select

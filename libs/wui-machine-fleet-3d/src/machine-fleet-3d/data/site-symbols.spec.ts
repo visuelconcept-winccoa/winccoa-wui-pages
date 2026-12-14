@@ -27,7 +27,23 @@ describe('site symbols', () => {
   });
 
   it('a site without machine offers nothing, without error', () => {
-    expect(readSiteSymbols(200, { ok: true, data: doc([]) })).toEqual({ state: 'ok', symbols: [], mappings: [], groups: {} });
+    expect(readSiteSymbols(200, { ok: true, data: doc([]) })).toEqual({ state: 'ok', symbols: [], mappings: [], groups: {}, types: [] });
+  });
+
+  it('reads the machine types of the site and the type of each machine (winccoa-fra-msp-stma#433)', () => {
+    const POTENCE = { key: 'POTENCE', label: 'Potence de soudage', model: '/data/dashboard-wc/organisation/modeles/potence.glb' };
+    const data = {
+      ...doc([{ ...M1, siteType: POTENCE }, { ...M2, siteType: { label: 'sans code' } }]),
+      types: [POTENCE, { key: 'FOUR' }, POTENCE, { label: 'sans code' }, 'x']
+    };
+    const r = readSiteSymbols(200, { ok: true, data });
+    expect(r.state).toBe('ok');
+    if (r.state !== 'ok') return;
+    expect(r.types).toEqual([POTENCE, { key: 'FOUR', label: 'FOUR', model: '' }]);
+    expect(r.symbols[0].siteType).toEqual(POTENCE);
+    expect('siteType' in r.symbols[1]).toBe(false);
+    const old = readSiteSymbols(200, { ok: true, data: doc([M1]) });
+    expect(old.state === 'ok' && old.types).toEqual([]);
   });
 
   it('says why there are no machines', () => {

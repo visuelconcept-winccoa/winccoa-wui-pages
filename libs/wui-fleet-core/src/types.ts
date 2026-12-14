@@ -652,6 +652,23 @@ export interface StopCauseTargets {
 }
 
 /** Serialisable machine definition (config input). */
+/** A machine type of the site (winccoa-fra-msp-stma#433): its code, its label, its 3D model ('' : the generic form). */
+export interface SiteMachineType {
+  key: string;
+  label: string;
+  model: string;
+}
+
+/** The site type of a raw value (an export, a stored symbol), or undefined when it is not one. */
+export function readSiteType(raw: unknown): SiteMachineType | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  const key = typeof o['key'] === 'string' ? o['key'].trim() : '';
+  if (!key) return undefined;
+  const label = typeof o['label'] === 'string' && o['label'].trim() ? o['label'].trim() : key;
+  return { key, label, model: typeof o['model'] === 'string' ? o['model'].trim() : '' };
+}
+
 export interface MachineDef {
   id: string;
   name: string;
@@ -775,9 +792,15 @@ export interface MachineDef {
   bubbleSize?: [number, number];
   /**
    * The machine's bubble placed by hand (#59): screen offset (px) from the machine's dot to the
-   * bubble's bottom centre, kept at any zoom. Absent = laid out automatically above the machine.
+   * bubble's bottom centre at the scale {@link bubbleOffsetScale}, following the zoom (winccoa-fra-msp-stma#436).
+   * Absent = laid out automatically above the machine.
    */
   bubbleOffset?: [number, number];
+  /**
+   * Scale (pixels per metre at the machine) {@link bubbleOffset} was set at, so that the offset follows the zoom
+   * (winccoa-fra-msp-stma#436); absent for an offset set before, read at the scale of its first display.
+   */
+  bubbleOffsetScale?: number;
   /** Rotation about the scene's vertical axis, in degrees (multiple of 45). */
   rotationY?: number;
   /** Custom paint colour applied to the model's principal parts (`#RRGGBB`). */
@@ -814,6 +837,13 @@ export interface MachineDef {
    * integration.
    */
   familyGlbUrl?: string;
+  /**
+   * Machine type of the site the symbol is shown as (winccoa-fra-msp-stma#433): its label replaces the representation's
+   * ("Cabinet"…) wherever the symbol is named, and its 3D model is loaded on the representation `type` ('' : the generic
+   * form). Written by the site's export (the machine's type in the site's organisation) — an update from the site sets it
+   * again — or chosen among the site's types in the symbol dialog; a representation chosen there removes it.
+   */
+  siteType?: SiteMachineType;
   /** Icon URL for a `billboard` (textured plane facing the camera). */
   billboardUrl?: string;
   /** Billboard plane width in metres (default 6). */

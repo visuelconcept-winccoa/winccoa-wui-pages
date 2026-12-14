@@ -548,6 +548,10 @@ export class SceneController {
       accentConfig: this.accentConfigFor(def)
     };
     if (def.type === 'glb' && def.glbUrl) this.loadGlb(machine, def.glbUrl);
+    // Shown as a type of the site (winccoa-fra-msp-stma#433): that type's model, none for the generic form.
+    else if (def.siteType && def.type !== 'billboard') {
+      if (def.siteType.model) this.loadGlb(machine, def.siteType.model);
+    }
     // No model of its own: the model of its family, when there is one (familyGlbUrl).
     else if (def.type !== 'billboard' && def.familyGlbUrl) this.loadGlb(machine, def.familyGlbUrl);
     if (def.type === 'billboard' && def.billboardUrl) this.loadBillboard(machine, def.billboardUrl);

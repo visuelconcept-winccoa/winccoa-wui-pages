@@ -3,10 +3,30 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
-## 0.8.1 — unreleased
+## 0.9.0 — unreleased
 
-Requires wui-fleet-core `^0.3.3`.
+Requires wui-fleet-core `^0.4.0`.
 
+- **The machine types of the site in Machine Fleet** (winccoa-fra-msp-stma#433). A type created in the site's
+  organisation (Settings › Types) reached a symbol only as its 3D model: the symbol was still named after its
+  representation (« Armoire »), the type could not be chosen in the symbol dialog, and « Update the N site machines of
+  this atelier » kept the representation chosen in the atelier, a 3D model of its own hiding the type's. Now:
+  - the site's export gives each machine its type (`siteType`) and the site's machines file the list of the site's
+    types; the symbol is named after its type wherever it is named (popup, machine list, search, dashboard), and its
+    model is the type's (none: the generic form);
+  - the « Type » list of the symbol dialog offers the site's types first, then the representations: a type chosen
+    changes this symbol in this atelier only, a representation chosen removes the type (`site-type-choice.ts`, tested);
+  - an update from the site shows each symbol as its type of the site again, whatever was chosen in the atelier;
+    without a type of the site, the atelier's choice stays (`replacement`, tested).
+- **Steady bubbles in the atelier view** (winccoa-fra-msp-stma#436). The bubbles were laid out again at each frame
+  without memory: resizing the window or the machines panel, zooming, turning the camera or a bubble growing with its
+  data moved several of them at once. Each bubble now keeps its place next to its machine while at least half of it is
+  in the view and the bubbles placed before it cover at most 40 % of it — a slight overlap rather than a jump; a new
+  bubble no longer moves the others away. A bubble moved away comes back to a better place only once that place has
+  stayed clearly free for about half a second (`scene/bubble-layout.ts`, tested). A bubble placed by hand follows the
+  zoom: its offset is kept with the scale it was set at (`bubbleOffsetScale`, in the atelier and in the viewer's own
+  bubbles) and drawn at the current scale, so that it comes closer to its machine when zooming out; an offset set
+  before is read at the scale of its first display.
 - **Fix: no stop of « 0 s » in the Pareto and the KPIs after a restart of `kpiCalc`** (winccoa-fra-msp-stma#385). The
   first values of a machine's inputs come in several answers (the references, then the bindings they name), and the
   recorder recorded a state as soon as one of them had its value: a state computed on part of them (without the work

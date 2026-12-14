@@ -997,6 +997,11 @@ export function machineTypeLabel(type: string): string {
   return label ? localize(label) : type;
 }
 
+/** What a symbol is shown as: its type of the site when it has one (winccoa-fra-msp-stma#433), else its representation. */
+export function symbolTypeLabel(m: { type: string; siteType?: { label: string } }): string {
+  return m.siteType?.label || machineTypeLabel(m.type);
+}
+
 /** "from <start> to <end>" range label for the machine dashboard period. */
 export function rangeLabelMsg(start: string, end: string): string {
   return localize(

@@ -96,4 +96,18 @@ describe("a viewer's own bubbles (winccoa-fra-msp-stma#400)", () => {
     settingsCache.set(ATELIER_PREFS_SETTING, { a1: { bubbles: { M1: { offset: [1] }, M2: 'x', M3: { size: [10, 'a'] }, M4: { size: [100, 80] } } } });
     expect(loadPersonalBubbles('a1')).toEqual({ M4: { size: [100, 80] } });
   });
+
+  it('keep the scale an offset was set at, dropped with it or replaced by a new one (winccoa-fra-msp-stma#436)', () => {
+    savePersonalBubble('a1', 'M1', { offset: [10, -30], offsetScale: 12.3456 });
+    expect(loadPersonalBubbles('a1')).toEqual({ M1: { offset: [10, -30], offsetScale: 12.35 } });
+    savePersonalBubble('a1', 'M1', { size: [200, 100] });
+    expect(loadPersonalBubbles('a1').M1).toEqual({ offset: [10, -30], offsetScale: 12.35, size: [200, 100] });
+    savePersonalBubble('a1', 'M1', { offset: [4, -8] });
+    expect(loadPersonalBubbles('a1').M1).toEqual({ offset: [4, -8], size: [200, 100] });
+    savePersonalBubble('a1', 'M1', { offset: [4, -8], offsetScale: 5 });
+    savePersonalBubble('a1', 'M1', { offset: null });
+    expect(loadPersonalBubbles('a1').M1).toEqual({ size: [200, 100] });
+    settingsCache.set(ATELIER_PREFS_SETTING, { a1: { bubbles: { M1: { offset: [1, 2], offsetScale: -3 }, M2: { size: [100, 80], offsetScale: 4 } } } });
+    expect(loadPersonalBubbles('a1')).toEqual({ M1: { offset: [1, 2] }, M2: { size: [100, 80] } });
+  });
 });
