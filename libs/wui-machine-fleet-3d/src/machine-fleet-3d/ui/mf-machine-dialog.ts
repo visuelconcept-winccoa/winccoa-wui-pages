@@ -57,6 +57,7 @@ import type { AliAssetInfo } from '../data/ali-assets.js';
 import type { FleetStore } from '../data/fleet-store.js';
 import { dialogStyles } from './dialog-styles.js';
 import { overlayClicked, overlayDown } from '@visuelconcept-winccoa/wui-fleet-core/ui/overlay-dismiss.js';
+import { connectLots } from '@visuelconcept-winccoa/wui-fleet-core/live-dps.js';
 import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang-string.js';
 import { MSG, localize, localizeDir, linkFallbackMsg, dashboardLinksHintMsg, machineTypeLabel } from '../i18n.js';
 import { nameTaken } from '../symbol-names.js';
@@ -175,7 +176,8 @@ export class MfMachineDialog extends LitElement {
 
   /**
    * Each datapoint read once (a missing one is left out: `dpConnect` fails as a block), then the
-   * readable ones followed live. Results of a set of datapoints since replaced are dropped.
+   * readable ones followed live, in lots of at most 100 datapoints (winccoa-wui-pages#107). Results of a set of
+   * datapoints since replaced are dropped.
    */
   private async readParamValues(api: OaRxJsApi, dps: string[], key: string): Promise<void> {
     const results = await Promise.allSettled(dps.map((dp) => firstValueFrom(api.dpGet(dp))));
@@ -192,7 +194,7 @@ export class MfMachineDialog extends LitElement {
     if (valid.length === 0) return;
     try {
       this.paramSub.add(
-        api.dpConnect(valid, false).subscribe({
+        connectLots(api, valid, false).subscribe({
           next: (e: { dp: string[]; value: unknown[] }) => {
             const next = { ...this.paramValues };
             for (const [i, name] of e.dp.entries()) next[normDp(name)] = e.value[i];

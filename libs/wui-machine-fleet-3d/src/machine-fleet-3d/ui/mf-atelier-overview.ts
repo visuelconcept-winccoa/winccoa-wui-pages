@@ -45,6 +45,7 @@ import {
 } from '../types.js';
 import { liveTargets, machineLiveState, refTargets, resolveMachine } from '@visuelconcept-winccoa/wui-fleet-core/state-eval.js';
 import { causesFor } from '@visuelconcept-winccoa/wui-fleet-core/stop-catalogs.js';
+import { connectLots } from '@visuelconcept-winccoa/wui-fleet-core/live-dps.js';
 import './mf-ai-prompt.js';
 import './mf-atelier-create-dialog.js';
 import './mf-filter-bar.js';
@@ -140,7 +141,10 @@ export class MfAtelierOverview extends LitElement {
     void this.connectStates(api, dps, key);
   }
 
-  /** A one-shot read keeps the datapoints that exist (one missing would fail the whole block), then one dpConnect. */
+  /**
+   * A one-shot read keeps the datapoints that exist (one missing would fail its whole `dpConnect`), then they are
+   * followed in lots of at most 100 datapoints (winccoa-wui-pages#107): every machine of every atelier is here.
+   */
   private async connectStates(api: OaRxJsApi, dps: string[], key: string): Promise<void> {
     const results = await Promise.allSettled(dps.map((dp) => firstValueFrom(api.dpGet(dp))));
     if (key !== this.liveKey) return;
@@ -155,7 +159,7 @@ export class MfAtelierOverview extends LitElement {
     this.liveStates = live;
     if (valid.length === 0) return;
     try {
-      this.liveSub = api.dpConnect(valid, true).subscribe({
+      this.liveSub = connectLots(api, valid, true).subscribe({
         next: (data: { dp: string[]; value: unknown[] }) => {
           if (key !== this.liveKey) return;
           const next = new Map(this.liveStates);

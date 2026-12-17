@@ -46,7 +46,8 @@ import { normDp, toNumber } from '../data/dp-utils.js';
 import type { FleetStore } from '../data/fleet-store.js';
 import { authHeaders } from '../data/fleet-api.js';
 import { loadSiteSymbols, type SiteSymbols } from '../data/site-symbols.js';
-import { lookupValue } from '@visuelconcept-winccoa/wui-fleet-core/lookup.js';
+import { lineTable, translatedValue } from '@visuelconcept-winccoa/wui-fleet-core/lookup.js';
+import { SharedFollowSet, connectLots } from '@visuelconcept-winccoa/wui-fleet-core/live-dps.js';
 import {
   MSG,
   confirmDeleteAtelierMsg,
@@ -108,6 +109,7 @@ import {
   type DashboardOption,
   type DisplayConfig,
   type GlbResource,
+  type Kpi,
   type Machine,
   type MachineDef,
   type PlacementMarker,
@@ -167,7 +169,6 @@ interface DpEmission {
 type DpKind =
   | 'input'
   | 'kpi'
-  | 'lookup'
   | 'kpiCalc'
   | 'cause'
   | 'workOrder'
@@ -277,10 +278,15 @@ export class MfAtelierView extends LitElement {
   /** The plant's machines an integration offers to add (MachineFleet3D_Catalog). */
   /** « Add a symbol › From the site »: the site's machines (#381), read when the wizard opens. */
   @state() private siteSymbols: SiteSymbols = { state: 'none' };
-  /** Lines translated through a table (#373): the line's own value, by machine and line (`<id>#<index>`). */
+  /** Lines shown through a segment or a table (#373): the line's own value, by machine and line (`<id>#<index>`). */
   private lineSources = new Map<string, unknown>();
   /** The tables those lines are translated through, by datapoint (normalized): one catalogue for every machine. */
   private lookupTables = new Map<string, unknown>();
+  /**
+   * The tables followed (winccoa-wui-pages#107): each one alone, shared with the other views of the page, out of the
+   * lots — in a lot it travelled whole at each change of the lot.
+   */
+  private tableFollows: SharedFollowSet | null = null;
   @state() private thresholdsOpen = false;
   /** Right machine-list drawer — hidden by default; shown on demand, as the viewer last left it in this atelier. */
   @state() private panelOpen = false;
@@ -556,6 +562,9 @@ export class MfAtelierView extends LitElement {
     this.subGen += 1;
     this.dpSubscription.unsubscribe();
     this.dpTargets = new Map();
+    this.tableFollows?.stop();
+    this.tableFollows = null;
+    this.lookupTables = new Map();
     this.stopCollaboration();
     if (this.scene) {
       this.scene.dispose();
@@ -2051,6 +2060,47 @@ export class MfAtelierView extends LitElement {
     this.dpTargets.set(key, list);
   }
 
+  /**
+   * What a line shown through its segment or its table shows now (`key`: `<machine id>#<line index>`), from the
+   * line's own value and its table's, whichever arrived first; undefined for a line shown as its own value.
+   */
+  private lineValue(kpi: Kpi, key: string): string | undefined {
+    const table = lineTable(kpi);
+    return translatedValue(this.lineSources.get(key), kpi, table ? this.lookupTables.get(normDp(table)) : undefined);
+  }
+
+  /**
+   * Follow exactly the tables the lines need (winccoa-wui-pages#107): a table still needed stays followed — a
+   * reference that changes (#376) resubscribes the lots, not the tables —, a new one is followed, one no longer
+   * needed is let go. Each one is a single `dpConnect` shared with the other views of the page (SharedFollowSet).
+   */
+  private followTables(api: OaRxJsApi, tables: ReadonlySet<string>): void {
+    this.tableFollows ??= new SharedFollowSet(api, (key, value) => this.onTable(key, value), normDp);
+    for (const key of this.tableFollows.sync(tables)) this.lookupTables.delete(key);
+  }
+
+  /** A table received: every line translated through it shows its row again. */
+  private onTable(key: string, value: unknown): void {
+    this.lookupTables.set(key, value);
+    let touched = false;
+    for (const machine of this.machines) {
+      const kpis = machine.kpis ?? [];
+      let changed = false;
+      for (const [index, kpi] of kpis.entries()) {
+        const table = lineTable(kpi);
+        const line = `${machine.id}#${index}`;
+        // A line whose own value has not come yet shows its row when it comes (applyDpValue).
+        if (!table || normDp(table) !== key || !this.lineSources.has(line)) continue;
+        kpi.value = this.lineValue(kpi, line) ?? '';
+        changed = true;
+      }
+      if (!changed) continue;
+      this.scene?.updateMachineLive(machine.id, { kpis });
+      touched = true;
+    }
+    if (touched) this.machines = [...this.machines];
+  }
+
   private resubscribeDps(): void {
     this.dpSubscription.unsubscribe();
     this.dpSubscription = new Subscription();
@@ -2060,6 +2110,8 @@ export class MfAtelierView extends LitElement {
     this.liveCauses = new Map();
     this.lineSources = new Map();
     const dps: string[] = [];
+    // The tables of the lines translated through one (#373): followed apart, never in the lots (winccoa-wui-pages#107).
+    const tables = new Set<string>();
     for (const def of this.machines) {
       // Its references followed (#376); its bindings as they name them now — one without its reference's value is
       // left out until it has one.
@@ -2080,11 +2132,10 @@ export class MfAtelierView extends LitElement {
         if (k.dp) {
           this.addTarget(k.dp, { machineId: m.id, kind: 'kpi', kpiIndex });
           dps.push(k.dp);
-          // A line translated through a table (the contract of the article, #373): the table followed too.
-          if (k.lookup?.dp) {
-            this.addTarget(k.lookup.dp, { machineId: m.id, kind: 'lookup', kpiIndex });
-            if (!dps.includes(k.lookup.dp)) dps.push(k.lookup.dp);
-          }
+          // A line translated through a table (the contract of the article, #373): the table followed too, unless a
+          // segment of the line's value replaces it.
+          const table = lineTable(k);
+          if (table) tables.add(table);
         } else if (def.kpis?.[kpiIndex]?.dp) {
           // Through a reference without a value: no value shown, rather than the last one of another datapoint.
           const kpi = def.kpis[kpiIndex];
@@ -2117,6 +2168,7 @@ export class MfAtelierView extends LitElement {
     }
     const api = this.api;
     if (!api) return;
+    this.followTables(api, tables);
     if (dps.length === 0) {
       ++this.subGen;
       if (this.markNoData(new Set())) this.machines = [...this.machines];
@@ -2164,8 +2216,8 @@ export class MfAtelierView extends LitElement {
   /**
    * Validate the candidate datapoints with a one-shot dpGet (which doubles as an
    * initial value seed), drop the ones that don't exist / aren't readable, then
-   * open a single `dpConnect` block for the survivors. The generation token
-   * discards results from a subscription that has since been superseded.
+   * follow the survivors in lots of at most 100 datapoints (winccoa-wui-pages#107).
+   * The generation token discards results from a subscription that has since been superseded.
    */
   private async connectValidDps(api: OaRxJsApi, dps: string[], gen: number): Promise<void> {
     const results = await Promise.allSettled(dps.map((dp) => firstValueFrom(api.dpGet(dp))));
@@ -2187,7 +2239,7 @@ export class MfAtelierView extends LitElement {
     if (valid.length === 0) return;
     try {
       this.dpSubscription.add(
-        api.dpConnect(valid, true).subscribe({
+        connectLots(api, valid, true).subscribe({
           next: (data: DpEmission) => this.onDpData(data),
           error: () => {
             // Live channel dropped — keep the seeded values.
@@ -2233,19 +2285,13 @@ export class MfAtelierView extends LitElement {
       this.liveCauses.set(machine.id, causes);
       return this.applyLiveState(machine);
     }
-    if (target.kind === 'kpi' || target.kind === 'lookup') {
+    if (target.kind === 'kpi') {
       const kpis = machine.kpis ?? [];
       const kpi = kpis[target.kpiIndex ?? -1];
       if (!kpi) return false;
-      if (!kpi.lookup) {
-        kpi.value = scalarValue(raw);
-      } else {
-        // Translated through its table (#373): the line's own value and the table's, whichever arrives first.
-        const key = `${machine.id}#${target.kpiIndex}`;
-        if (target.kind === 'kpi') this.lineSources.set(key, scalarValue(raw));
-        else this.lookupTables.set(normDp(kpi.lookup.dp), raw);
-        kpi.value = lookupValue(this.lineSources.get(key), this.lookupTables.get(normDp(kpi.lookup.dp)), kpi.lookup);
-      }
+      const key = `${machine.id}#${target.kpiIndex}`;
+      if (kpi.segment || kpi.lookup) this.lineSources.set(key, scalarValue(raw));
+      kpi.value = this.lineValue(kpi, key) ?? scalarValue(raw);
       this.scene?.updateMachineLive(machine.id, { kpis });
       return true;
     }
