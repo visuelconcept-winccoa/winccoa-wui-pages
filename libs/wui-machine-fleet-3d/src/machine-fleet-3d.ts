@@ -16,7 +16,6 @@
  *
  * Three.js is bundled into this page by `build:pages` (no CDN).
  */
-import { OaRxJsApi } from '@etm-professional-control/oa-rx-js-api';
 import { RouterEvent } from '@wincc-oa/wui-models/events/router-event.js';
 import '@wincc-oa/wui-ix-wrappers/wui-content-header/wui-content-header.js';
 import '@wincc-oa/wui-oarxjs-context/components/wui-context-generator/wui-context-generator.js';
@@ -25,9 +24,7 @@ import { LitElement, css, html, type PropertyValues, type TemplateResult } from 
 import { customElement, property, state } from 'lit/decorators.js';
 import { keyed } from 'lit/directives/keyed.js';
 import { Subscription } from 'rxjs';
-import { container } from 'tsyringe';
 import { templateSeed } from './machine-fleet-3d/data/atelier-templates.js';
-import { normDp } from './machine-fleet-3d/data/dp-utils.js';
 import { MSG, localizeDir } from './machine-fleet-3d/i18n.js';
 import appSecurityRoles from './app-security.roles.json';
 import { hasRole$, registerModuleRoles, type AppModuleRoles } from '@visuelconcept-winccoa/wui-kit/data/app-security.js';
@@ -38,14 +35,7 @@ import { landingAtelier } from '@visuelconcept-winccoa/wui-fleet-core/user-views
 import '@visuelconcept-winccoa/wui-fleet-core/fleet-settings-service.js';
 // The page requires fleet-closures: its writes go through /api/fleet (not the embeddable fleet-view).
 import '@visuelconcept-winccoa/wui-fleet-core/data/guarded-writes.js';
-import {
-  DEFAULT_STATE_MAPPINGS,
-  type Atelier,
-  type MachineDef,
-  type StopCauseCatalog
-} from '@visuelconcept-winccoa/wui-fleet-core/types.js';
-import { liveTargets, machineLiveState, refTargets, refValue, resolveMachine } from '@visuelconcept-winccoa/wui-fleet-core/state-eval.js';
-import { causesFor } from '@visuelconcept-winccoa/wui-fleet-core/stop-catalogs.js';
+import type { Atelier, MachineDef } from '@visuelconcept-winccoa/wui-fleet-core/types.js';
 import {
   AuditTrailWriter,
   auditDiff,
@@ -55,11 +45,6 @@ import {
 import { parseModuleSettings, type FleetModuleSettings } from '@visuelconcept-winccoa/wui-fleet-core/opening-view.js';
 import './machine-fleet-3d/ui/mf-atelier-overview.js';
 import './machine-fleet-3d/ui/mf-atelier-view.js';
-
-interface DpEmission {
-  dp: string[];
-  value: unknown[];
-}
 
 /** Shared GxP audit DP for the whole fleet feature (atelier CRUD + the KPI / stop-cause sub-pages). */
 const AUDIT_DP = 'AuditTrail_Fleet';
@@ -164,21 +149,10 @@ export class WuiMachineFleet3d extends LitElement {
   private readonly store = new FleetStore();
   /** Traces atelier create/update/delete into the shared `AuditTrail_Fleet` DP. */
   private readonly audit = new AuditTrailWriter({ dpName: AUDIT_DP, itemType: 'Atelier' });
-  private readonly api = this.resolveApi();
-  private overviewSub = new Subscription();
   /** The first arrival has been handled (a later visit of the overview stays there). */
   private landed = false;
   /** canPublish + Application-Security grant subscriptions. */
   private permSub = new Subscription();
-  /** normalized input or cause DPE → machines (across ateliers) it drives, for the overview (winccoa-fra-msp-stma#339). */
-  private overviewTargets = new Map<string, { atelier: Atelier; machineIndex: number }[]>();
-  /** Last value of each of those DPEs. */
-  private overviewValues = new Map<string, unknown>();
-  /** The references the overview follows (normalized DPE, #376): one that changes subscribes the bindings anew. */
-  private overviewRefs = new Set<string>();
-  private overviewResubscribe = 0;
-  /** Stop-cause catalogues: the class of a cause gives a state by cause. */
-  private overviewCatalogs: StopCauseCatalog[] = [];
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -194,7 +168,6 @@ export class WuiMachineFleet3d extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     if (this.atelierId) leftForFleetPage = true;
-    this.overviewSub.unsubscribe();
     this.permSub.unsubscribe();
   }
 
@@ -292,7 +265,8 @@ export class WuiMachineFleet3d extends LitElement {
         this.navigate(landing);
         return;
       }
-      this.subscribeOverview();
+      // The live states of the overview are the grid's own subscription (mf-atelier-overview): the page opens none
+      // (winccoa-wui-pages#107, it used to follow the same datapoints a second time, unchecked).
     }
     this.landed = true;
     this.loading = false;
@@ -316,84 +290,6 @@ export class WuiMachineFleet3d extends LitElement {
   /** Backing datapoint of an atelier — the DPE impacted by the edit (audit "Élément"). */
   private dpeOf(a: Atelier): string {
     return a.dp ?? `MachineFleet3D_${a.id}`;
-  }
-
-  private resolveApi(): OaRxJsApi | null {
-    try {
-      return container.resolve<OaRxJsApi>(OaRxJsApi);
-    } catch {
-      return null;
-    }
-  }
-
-  /** Live-bind every machine's state inputs and stop-cause sources across all ateliers (overview only). */
-  private subscribeOverview(): void {
-    this.overviewSub.unsubscribe();
-    this.overviewSub = new Subscription();
-    this.overviewTargets = new Map();
-    this.overviewRefs = new Set();
-    void this.store.listCatalogs().then((c) => (this.overviewCatalogs = c)).catch(() => undefined);
-
-    const dps: string[] = [];
-    // The values read so far name the datapoints of the bindings through a reference (#376).
-    const read = (dpe: string): unknown => this.overviewValues.get(normDp(dpe));
-    for (const atelier of this.ateliers) {
-      for (const [machineIndex, def] of atelier.machines.entries()) {
-        for (const dpe of refTargets(def)) {
-          this.overviewRefs.add(normDp(dpe));
-          dps.push(dpe);
-        }
-        const m = resolveMachine(def, read);
-        for (const t of liveTargets(m)) {
-          const key = normDp(t.dpe);
-          const list = this.overviewTargets.get(key) ?? [];
-          list.push({ atelier, machineIndex });
-          this.overviewTargets.set(key, list);
-          dps.push(t.dpe);
-        }
-      }
-    }
-    const api = this.api;
-    if (!api || dps.length === 0) return;
-    try {
-      this.overviewSub.add(
-        api.dpConnect([...new Set(dps)], true).subscribe((data: DpEmission) => this.onOverviewDp(data))
-      );
-    } catch {
-      // Backend not connected — keep persisted states.
-    }
-  }
-
-  private onOverviewDp(data: DpEmission): void {
-    const changed = new Set<{ atelier: Atelier; machineIndex: number }>();
-    let refChanged = false;
-    for (const [i, dp] of data.dp.entries()) {
-      const key = normDp(dp);
-      if (this.overviewRefs.has(key) && refValue(this.overviewValues.get(key)) !== refValue(data.value[i])) refChanged = true;
-      this.overviewValues.set(key, data.value[i]);
-      for (const t of this.overviewTargets.get(key) ?? []) changed.add(t);
-    }
-    let touched = false;
-    for (const t of changed) {
-      const machine = t.atelier.machines[t.machineIndex];
-      const mapping =
-        t.atelier.mappings.find((mp) => mp.id === machine.stateMappingId) ??
-        t.atelier.mappings[0] ??
-        DEFAULT_STATE_MAPPINGS[0];
-      // The state from the machine's inputs through its mapping, as the atelier view and the recorder compute it.
-      const live = machineLiveState(machine, mapping, (dpe) => this.overviewValues.get(normDp(dpe)), causesFor(this.overviewCatalogs, machine.stopCatalogId));
-      if (live.state === null) continue;
-      machine.state = live.state;
-      touched = true;
-    }
-    if (touched) this.ateliers = [...this.ateliers];
-    // A machine reassigned (#376): its bindings subscribed anew, once the values received are handled.
-    if (refChanged && !this.overviewResubscribe) {
-      this.overviewResubscribe = window.setTimeout(() => {
-        this.overviewResubscribe = 0;
-        this.subscribeOverview();
-      }, 0);
-    }
   }
 
   private async onCreate(detail: { name: string; id?: string; seed?: string }): Promise<void> {

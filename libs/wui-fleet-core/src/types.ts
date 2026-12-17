@@ -375,6 +375,20 @@ export interface Kpi {
    * catalogue. A filterable line is filtered on the translated history.
    */
   lookup?: KpiLookup;
+  /**
+   * The value of `dp` cut into segments, of which the line shows one (lookup.ts, winccoa-wui-pages#107): e.g. the
+   * contract of an article read in the article's own identifier (`SM-E2-CR-ANTR` → `E2`), without following the
+   * whole article catalogue. When set, it replaces `lookup`: the line follows no table.
+   */
+  segment?: KpiSegment;
+}
+
+/** The segment of a value a line shows (lookup.ts). */
+export interface KpiSegment {
+  /** What separates the segments (e.g. `-`). */
+  separator: string;
+  /** Rank of the segment shown, from 0. */
+  index: number;
 }
 
 /** A table a line's value is translated through (lookup.ts). */

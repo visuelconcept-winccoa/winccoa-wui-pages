@@ -7,8 +7,12 @@
  * field of the row found instead. The site's contract line is the article of the workcenter's context, translated by
  * the catalogue into its « Contrat » specification (SDS 2.2 SL-SRC-00), computed where it is shown: no copy, no
  * process to keep one. Pure: the views read the two values, this gives what to show.
+ *
+ * A line can instead show a segment of its own value (winccoa-wui-pages#107): the contract is also the second segment
+ * of the article's identifier (`SM-E2-CR-ANTR` → `E2`), read without the catalogue. A table is a whole datapoint that
+ * travels in full each time it is sent; a line with a segment follows none.
  */
-import type { KpiLookup } from './types.js';
+import type { KpiLookup, KpiSegment } from './types.js';
 
 /** Parsed tables by their raw text: a catalogue is parsed once per change, whatever the number of lines using it. */
 const parsed = new Map<string, unknown[]>();
@@ -48,7 +52,38 @@ export function lookupValue(value: unknown, table: unknown, lookup: KpiLookup | 
   return row && row[lookup.field] != null ? String(row[lookup.field]) : '';
 }
 
-/** The datapoints a line needs: its own, and its table's when it is translated. */
-export function lineDps(k: { dp?: string; lookup?: KpiLookup }): string[] {
-  return [k.dp, k.lookup?.dp].filter((d): d is string => typeof d === 'string' && d.trim() !== '');
+/**
+ * What a line with a segment shows for `value`: its segment of rank `segment.index` once cut at `segment.separator`
+ * (trimmed); '' when the value is empty, has no such segment, or the segment is not valid.
+ */
+export function segmentValue(value: unknown, segment: KpiSegment | undefined): string {
+  const v = text(Array.isArray(value) ? value[0] : value);
+  if (!segment || !v || !segment.separator || !Number.isInteger(segment.index) || segment.index < 0) return '';
+  return text(v.split(segment.separator)[segment.index]);
+}
+
+/** A line shown through its segment or its table rather than as its own value. */
+export function isTranslated(k: { lookup?: KpiLookup; segment?: KpiSegment }): boolean {
+  return !!(k.segment || k.lookup);
+}
+
+/**
+ * What a translated line shows for `value` (`table`: its table's value, as received): its segment when it has one,
+ * else the row of its table; undefined for a line shown as its own value.
+ */
+export function translatedValue(value: unknown, k: { lookup?: KpiLookup; segment?: KpiSegment }, table: unknown): string | undefined {
+  if (k.segment) return segmentValue(value, k.segment);
+  if (k.lookup) return lookupValue(value, table, k.lookup);
+  return undefined;
+}
+
+/** The table a line follows: its lookup's datapoint, unless a segment replaces it (none otherwise). */
+export function lineTable(k: { lookup?: KpiLookup; segment?: KpiSegment }): string | undefined {
+  const dp = k.segment ? undefined : k.lookup?.dp?.trim();
+  return dp || undefined;
+}
+
+/** The datapoints a line needs: its own, and its table's when it is translated through one. */
+export function lineDps(k: { dp?: string; lookup?: KpiLookup; segment?: KpiSegment }): string[] {
+  return [k.dp, lineTable(k)].filter((d): d is string => typeof d === 'string' && d.trim() !== '');
 }

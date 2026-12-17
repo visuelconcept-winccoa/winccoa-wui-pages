@@ -30,7 +30,8 @@ Tier: **hub** (central fleet page, default entry point at login). `three`
   full screen with its OWN root's `fullscreenElement` (nested shadow roots retarget
   `document.fullscreenElement` to the outermost host). Lifecycle: the view builds its scene in
   `updated` once it has a canvas and releases it on disconnect (`releaseScene`: save timer,
-  observers, `subGen` bump so an in-flight dpGet validation opens no dpConnect, the dpConnect,
+  observers, `subGen` bump so an in-flight dpGet validation opens no dpConnect, the dpConnect lots,
+  the tables it follows (`SharedFollowSet.stop`),
   `SceneController.dispose` → renderer disposed + `forceContextLoss`); connected again, it rebuilds
   on a fresh canvas (a lost context cannot be reused). The element itself drops the view on
   disconnect and reloads on connect. Guide: [EMBEDDING.md](EMBEDDING.md).
@@ -256,7 +257,9 @@ pushed into the 3D bubble. `KpiType = 'TRS'|'MTBF'|'MTTR'` (TRS in `%`, MTBF/MTT
   every 30 s whether they moved or not — neither deserves a pair of archive queries.
   The candidate DPs are `dpGet`-validated before the subscription (that call is also
   the seed): `dpConnect` fails as a **block**, so one stale binding used to take the
-  state stream down with it and silently freeze the Gantt.
+  state stream down with it and silently freeze the Gantt. The survivors are followed in
+  lots of at most 100 (`connectLots`), a line's table apart and shared with the atelier
+  view (`followShared`, winccoa-wui-pages#107).
   On top of the event-driven reload, a **30 s tick** re-queries silently (no spinner)
   while the window ends at "now" — a transition cannot make the *running* segment grow
   nor the ongoing downtime accumulate in the Pareto. The tick stands down on a shifted
@@ -403,6 +406,16 @@ All writes are best-effort (never throw into the edit), no-op when the store is 
   - `dpConnect(dps,true)` emits `{ dp, value }` but the `dp` names are **server-normalized**
     (`System1:` prefix, `:_original.._value` suffix, trailing dot) → map the targets by a
     **normalized** name (`normDp`), otherwise the lookup fails and the state/KPI never updates.
+  - A `dpConnect` on a **list** emits **every** value of the list at each change of **one** of
+    them, and fails whole on one bad name (winccoa-wui-pages#107): never pass it a whole atelier,
+    go through wui-fleet-core `connectLots` (lots of at most 100, a lot in error ends alone). A
+    large, slow-moving value (a table: the article catalogue) is never put in a lot, where it
+    would travel at each change of a state: `followShared` gives it its own `dpConnect`, one for
+    the page. The browser `OaRxJsApi` has `dpQueryConnect` but no `dpQueryConnectSingle` (a
+    manager / webserver-route API).
+  - A line shown through a part of its value (`segment: { separator, index }`, e.g. the contract,
+    2nd segment of an MSP article id) needs no table; prefer it to `lookup` when the value carries
+    what is shown.
   - `resolveState`: provide a fallback to the 1st mapping if the machine has no
     `stateMappingId`.
   - `OaRxJsApi` does not create DP/type → go through the PARA REST API.

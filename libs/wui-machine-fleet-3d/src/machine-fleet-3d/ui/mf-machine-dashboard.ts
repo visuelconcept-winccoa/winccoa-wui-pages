@@ -42,7 +42,6 @@ import {
   stateColor,
   stateLabel,
   type Kpi,
-  type KpiLookup,
   type Machine,
   type MachineState,
   type StateMapping,
@@ -90,7 +89,8 @@ import {
 } from '../i18n.js';
 import { ganttTicks, tickLabel } from '../gantt-ticks.js';
 import { historyGap, type HistoryGap } from '../history-gap.js';
-import { lineDps, lookupValue } from '@visuelconcept-winccoa/wui-fleet-core/lookup.js';
+import { isTranslated, lineTable, translatedValue } from '@visuelconcept-winccoa/wui-fleet-core/lookup.js';
+import { connectLots, followShared } from '@visuelconcept-winccoa/wui-fleet-core/live-dps.js';
 import { tipTransform } from '../tip-place.js';
 import { dashboardParams } from '../dashboard-lines.js';
 
@@ -436,20 +436,30 @@ export class MfMachineDashboard extends LitElement {
           record?.cause,
           m.workOrderDp,
           m.operationDp,
-          // A line translated through a table (#373) follows the table too.
-          ...(m.kpis ?? []).flatMap((k) => lineDps(k))
+          ...(m.kpis ?? []).map((k) => k.dp)
         ].filter(
           (d): d is string => typeof d === 'string' && d !== ''
         )
       )
     ];
+    // A line translated through a table (#373) follows the table too: apart, shared with the atelier view, out of the
+    // lots (winccoa-wui-pages#107) — in a lot it travelled whole at each change of a state or a parameter.
+    for (const table of new Set((m.kpis ?? []).map((k) => lineTable(k)).filter((t): t is string => !!t))) {
+      this.dpSub.add(followShared(api, table, (value) => (this.liveValues = { ...this.liveValues, [normDp(table)]: value })));
+    }
     if (dps.length === 0) return;
     await this.connectValidDps(api, dps);
   }
 
+  /** A line's table as received (#373), undefined without one. */
+  private tableOf(k: Kpi): unknown {
+    const table = lineTable(k);
+    return table ? this.liveValues[normDp(table)] : undefined;
+  }
+
   /**
    * Validate the candidates with a one-shot `dpGet` (which doubles as the initial
-   * value seed), then open a single `dpConnect` block over the survivors.
+   * value seed), then follow the survivors in lots of at most 100 datapoints (winccoa-wui-pages#107).
    *
    * `dpConnect` fails as a BLOCK: one stale binding — a parameter DP left behind
    * by a renamed machine, say — would take the state and cause down with it and
@@ -475,7 +485,7 @@ export class MfMachineDashboard extends LitElement {
       // Added to the block subscription: if the panel closed while the values
       // were being validated, the new subscription is torn down at once.
       this.dpSub.add(
-        api.dpConnect(valid, true).subscribe({
+        connectLots(api, valid, true).subscribe({
           next: (e: { dp: string[]; value: unknown[] }) => this.onLive(e),
           error: () => this.requestUpdate() // live channel dropped — keep the seeds
         })
@@ -651,19 +661,19 @@ export class MfMachineDashboard extends LitElement {
   /** Work order and the parameters marked filterable, each as value spans over the period. */
   private async buildContext(m: Machine, start: Date, end: Date): Promise<{ key: string; label: string; spans: ValueSpan[] }[]> {
     const lookback = new Date(start.getTime() - (end.getTime() - start.getTime()));
-    const dims: { key: string; label: string; dp: string; lookup?: KpiLookup }[] = [];
+    const dims: { key: string; label: string; dp: string; line?: Kpi }[] = [];
     if (m.workOrderDp) dims.push({ key: 'of', label: localize(MSG.machineDash.filterWorkOrder), dp: m.workOrderDp });
-    for (const k of m.kpis ?? []) if (k.filterable && k.dp) dims.push({ key: `param:${k.key}`, label: k.label || k.key, dp: k.dp, lookup: k.lookup });
+    for (const k of m.kpis ?? []) if (k.filterable && k.dp) dims.push({ key: `param:${k.key}`, label: k.label || k.key, dp: k.dp, line: k });
     const out: { key: string; label: string; spans: ValueSpan[] }[] = [];
     for (const d of dims) {
       // eslint-disable-next-line no-await-in-loop
       let samples = await queryHistory(this.api, d.dp, lookback, end);
-      // Translated through its table (#373): the history of the line's own value (the article), translated by the
-      // table as it is now (the contract of each article) — nothing else archived.
-      const lookup = d.lookup;
-      if (lookup) {
-        const table = this.liveValues[normDp(lookup.dp)];
-        samples = samples.map((s) => ({ ...s, v: lookupValue(s.v, table, lookup) }));
+      // Through its segment or its table (#373): the history of the line's own value (the article), translated as
+      // it is shown now (the contract of each article) — nothing else archived.
+      const line = d.line;
+      if (line && isTranslated(line)) {
+        const table = this.tableOf(line);
+        samples = samples.map((s) => ({ ...s, v: translatedValue(s.v, line, table) ?? '' }));
       }
       out.push({ key: d.key, label: d.label, spans: valueSpans(samples, start.getTime(), end.getTime()) });
     }
@@ -783,11 +793,11 @@ export class MfMachineDashboard extends LitElement {
     return typeof v === 'number' ? formatParamValue(v, decimals) : String(v);
   }
 
-  /** A line's live value as text: translated through its table when it has one (#373), '—' when empty. */
+  /** A line's live value as text: through its segment or its table when it has one (#373), '—' when empty. */
   private lineDisplay(k: Kpi): string {
-    if (!k.lookup) return this.liveDisplay(k.dp, k.value, k.decimals);
+    if (!isTranslated(k)) return this.liveDisplay(k.dp, k.value, k.decimals);
     const own = k.dp ? extractScalar(this.liveValues[normDp(k.dp)]) : undefined;
-    return lookupValue(own ?? k.value, this.liveValues[normDp(k.lookup.dp)], k.lookup) || '—';
+    return translatedValue(own ?? k.value, k, this.tableOf(k)) || '—';
   }
 
   /**
@@ -815,9 +825,9 @@ export class MfMachineDashboard extends LitElement {
   private paramCards(): ParamCard[] {
     const m = this.machine;
     const cards: ParamCard[] = dashboardParams(m).process.map((k) => {
-      // Prefer the live dpConnect value; fall back to the last known value. Translated through its table (#373).
+      // Prefer the live dpConnect value; fall back to the last known value. Through its segment or its table (#373).
       const own = k.dp ? extractScalar(this.liveValues[normDp(k.dp)]) : undefined;
-      const live = k.lookup ? lookupValue(own ?? k.value, this.liveValues[normDp(k.lookup.dp)], k.lookup) : own;
+      const live = isTranslated(k) ? translatedValue(own ?? k.value, k, this.tableOf(k)) : own;
       // Where the value comes from (automatic, manual…), when the integration tells it.
       return { key: `param:${k.key}`, label: k.label || k.key, value: live ?? k.value, unit: k.unit ?? '', hint: k.source, decimals: k.decimals };
     });

@@ -3,6 +3,26 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
+## 0.9.0 — 2026-12-17
+
+Requires wui-fleet-core `^0.3.3`.
+
+- **Live datapoints followed in lots of at most 100** (winccoa-wui-pages#107): the atelier view, the overview of the
+  ateliers, the machine dashboard and the parameter dialog subscribe through wui-fleet-core `connectLots`. In one
+  `dpConnect` per atelier, every change of one binding sent the values of all of them — a frame of several hundred
+  kilobytes, repeated at each change on a large atelier, to every open page; now a change sends its lot only, and a
+  binding in error takes down its lot of 100 only (the bindings are still checked with `dpGet` first).
+- **The page no longer subscribes twice to an atelier's states** (winccoa-wui-pages#107): the page's own subscription
+  to the states of the shown atelier (with every line and every table of its machines) is removed; the atelier view's
+  is the only one, as the page used none of those values.
+- **A line's table followed apart, once for the page** (winccoa-wui-pages#107, winccoa-fra-msp-stma#373): the table a
+  line is translated through (the article catalogue for the contract) is no longer in the lots, where it travelled
+  whole at each change of a state; one subscription per table, shared by the atelier view and the dashboard
+  (`followShared`), kept while a reference changes (#376), sent again only when the table itself changes.
+- **A line shown through a segment of its value** (winccoa-wui-pages#107): a line with `segment` (e.g. the contract as
+  the 2nd segment of the article id, separator `-`) shows that segment in the bubble, the popup, the dashboard and its
+  filters, without any table; the dashboard export leaves it out, as a translated line.
+
 ## 0.8.0 — 2026-12-01
 
 Requires wui-fleet-core `^0.3.2`.

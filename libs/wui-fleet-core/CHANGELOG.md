@@ -3,6 +3,24 @@
 
 # Changelog — @visuelconcept-winccoa/wui-fleet-core
 
+## 0.3.3 — 2026-12-17
+
+- **Live subscriptions in lots of at most 100 datapoints** (winccoa-wui-pages#107, `live-dps.ts`): `connectLots` opens
+  one `dpConnect` per lot of `DP_CONNECT_MAX` (100) names, each name once, and merges them; a lot in error ends alone
+  (reported to `onError`), the others go on. A multi-datapoint `dpConnect` sends every value of its list at each change
+  of one of them: an atelier of a few hundred bindings sent them all at each change, and one name in error took the
+  whole list down.
+- **A table followed once for the whole page** (winccoa-wui-pages#107): `followShared` opens one `dpConnect` per
+  datapoint shared by every view of the page that follows it (the last value given at once to a late follower, closed
+  with its last follower), `SharedFollowSet` follows exactly the tables a view needs across its resubscriptions. A
+  table (the article catalogue of a line's `lookup`, winccoa-fra-msp-stma#373) no longer travels in a lot, whole, at
+  each change of a state or a parameter.
+- **A line shown through a segment of its value** (winccoa-wui-pages#107, `lookup.ts`): `Kpi.segment` (`KpiSegment`:
+  separator and index, counted from 0), `segmentValue`, e.g. the contract as the 2nd segment of an MSP article id —
+  no table followed. It replaces the line's `lookup` when both are set; `isTranslated`, `translatedValue` and
+  `lineTable` (the table a line follows, none for a segment) give the views one rule. Tested against the contract the
+  real catalogue gives for each of its articles.
+
 ## 0.3.2 — 2026-12-01
 
 - **A viewer's own bubbles** (winccoa-fra-msp-stma#400, `bubble-prefs.ts`): `loadPersonalBubbles` / `savePersonalBubble`
