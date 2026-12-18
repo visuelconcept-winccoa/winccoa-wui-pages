@@ -30,8 +30,8 @@ Tier: **hub** (central fleet page, default entry point at login). `three`
   full screen with its OWN root's `fullscreenElement` (nested shadow roots retarget
   `document.fullscreenElement` to the outermost host). Lifecycle: the view builds its scene in
   `updated` once it has a canvas and releases it on disconnect (`releaseScene`: save timer,
-  observers, `subGen` bump so an in-flight dpGet validation opens no dpConnect, the dpConnect lots,
-  the tables it follows (`SharedFollowSet.stop`),
+  observers, the per-machine subscriptions (`GroupedFollow.stop`), the tables it follows
+  (`SharedFollowSet.stop`),
   `SceneController.dispose` → renderer disposed + `forceContextLoss`); connected again, it rebuilds
   on a fresh canvas (a lost context cannot be reused). The element itself drops the view on
   disconnect and reloads on connect. Guide: [EMBEDDING.md](EMBEDDING.md).
@@ -315,7 +315,7 @@ deploys `machineSim` (now the optional [`machine-sim`](../wui-machine-sim/README
 `kpiCalc` (owned by [`fleet-kpi-analysis`](../wui-fleet-kpi-analysis/NOTES.md)): selecting the 3D
 page — e.g. only to embed `<wui-fleet-3d-view>` on a production site — starts no simulation and
 no KPI computation. The page degrades by itself without them: a binding or a KPI datapoint that
-does not exist is dropped by the `dpGet` validation before the `dpConnect`.
+does not exist is left out by its subscription (wui-fleet-core `connectChecked`).
 
 - **Own backend `/api/ai`** (`backend/aiRoute.ts`, class `AiRoute`): the AI bridge routes of
   wui-ai-kit (`/health`, `/chat`, its `aiController.ts` copied in at deploy time — keep the wiring
@@ -413,6 +413,21 @@ All writes are best-effort (never throw into the edit), no-op when the store is 
     would travel at each change of a state: `followShared` gives it its own `dpConnect`, one for
     the page. The browser `OaRxJsApi` has `dpQueryConnect` but no `dpQueryConnectSingle` (a
     manager / webserver-route API).
+  - The atelier view and the overview follow **one group per machine** (winccoa-wui-pages#109,
+    wui-fleet-core `GroupedFollow`, plan in `live-plan.ts`): the references (#376) in a group of
+    their own, then each machine's state inputs, stop causes, information and kpiCalc datapoints and
+    the lines it shows (bubble, popup — `shownSlots` — and context lines) once its references are
+    known. A change sends that machine's values only; a reference naming another datapoint redoes
+    that machine only; `sync` keeps an unchanged group open, so the view gives the values already
+    received (`lastValues`) to the targets it rebuilds. No `dpGet` before: `connectChecked` splits a
+    lot refused at subscription until the missing names are left out alone (`onMissing`).
+  - Paused when nobody looks: the view after 30 s off screen (IntersectionObserver) or in a hidden
+    tab, the overview after 30 s in a hidden tab; seen again, they subscribe anew.
+  - Others' saves (#402): the view follows `MachineFleet3D_<id>.json:_online.._stime` (not the
+    document, ~200 kB at each save) and reads the document only for a write that is not its own
+    (`ownWrites`: its saves sent in the last 15 s).
+  - The saved document holds no live value (wui-fleet-core `persistedAtelier`); arriving on an
+    atelier, the page reads that atelier's document only (`FleetStore.getAtelier`).
   - A line shown through a part of its value (`segment: { separator, index }`, e.g. the contract,
     2nd segment of an MSP article id) needs no table; prefer it to `lookup` when the value carries
     what is shown.

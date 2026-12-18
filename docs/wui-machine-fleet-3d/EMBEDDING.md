@@ -105,11 +105,13 @@ one: `idle`, `loading`, `forbidden`, `not-found`, `unavailable`, `ready`):
   machine (SwiftShader) draws a large atelier at a few frames per second.
 - **Its own streams**: one `GET /api/ai/fleet/workshops/:id` when it loads (a plain request, closed
   at once), then live values over the dashboard's **existing** WebSocket (the shell's
-  `OaRxJsApi`): one `dpGet` per bound datapoint to seed and validate them, then the atelier's
-  datapoints (state, stop cause, work order, operation, comm, tilt, parameter and kpiCalc
-  datapoints) followed in `dpConnect` lots of at most 100 (wui-fleet-core `connectLots`,
-  winccoa-wui-pages#107: a multi-datapoint `dpConnect` sends its whole list at each change of one
-  of them). A line's table (the article catalogue a contract line is translated through) is one
+  `OaRxJsApi`), with no `dpGet` first: the atelier's references in one `dpConnect`, then each
+  machine's datapoints (state, stop cause, work order, operation, comm, tilt, kpiCalc datapoints
+  and the lines it shows in its bubble or popup, its context lines) in one `dpConnect` of its own
+  (wui-fleet-core `GroupedFollow`, winccoa-wui-pages#109: a multi-datapoint `dpConnect` sends its
+  whole list at each change of one of them, so a change sends about ten values). A datapoint that
+  does not exist is found by the subscription and left out (`connectChecked`). The view stops its
+  live data after 30 s off screen or in a hidden tab, and subscribes anew when seen. A line's table (the article catalogue a contract line is translated through) is one
   `dpConnect` of its own, shared by every view of the page (`followShared`); a line shown through
   a `segment` of its value follows none. The role grant is one shared subscription per module
   (wui-kit `hasRole$`), graphics resources (`dp:` GLB / billboard) are one `dpGet` each, and the

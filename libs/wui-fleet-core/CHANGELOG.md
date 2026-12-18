@@ -3,6 +3,24 @@
 
 # Changelog — @visuelconcept-winccoa/wui-fleet-core
 
+## 0.3.4 — 2026-12-18
+
+- **Lots checked by subscribing, not by reading** (winccoa-wui-pages#109, `live-dps.ts`): `connectChecked` opens the lots
+  of `connectLots` and, when a lot is refused before its first answer (a datapoint missing or not readable), splits it
+  in two, again and again, until each name refused is left out alone and reported to `onMissing`; the others are
+  followed. The views no longer `dpGet` every datapoint before subscribing.
+- **One subscription per group** (winccoa-wui-pages#109): `GroupedFollow` follows named groups of datapoints (e.g. one
+  per machine) through `connectChecked`; `sync` keeps open a group whose datapoints did not change, closes the groups
+  gone or changed and opens the new ones. A change sends the values of its group only, and a group redone (a machine
+  reassigned by a reference) leaves the others as they are.
+- **An atelier saved without its live values** (winccoa-wui-pages#109, `persisted.ts`): `persistedAtelier` (with
+  `persistedMachine`, `persistedKpi`, `MACHINE_LIVE_FIELDS`) leaves out what a view receives live — the value of a line
+  read from a datapoint, the work order, operation, alarm code, stop cause, server KPIs, ALI risk, tilt — and keeps
+  the configuration, the fixed values and the state; `FleetStore.saveAtelier` writes it. The document, which travels
+  whole on the WebSocket at each read and each save, is lighter.
+- **One atelier read alone** (winccoa-wui-pages#109): `FleetStore.getAtelier` reads the document of that atelier only,
+  no longer every atelier's.
+
 ## 0.3.3 — 2026-12-17
 
 - **Live subscriptions in lots of at most 100 datapoints** (winccoa-wui-pages#107, `live-dps.ts`): `connectLots` opens

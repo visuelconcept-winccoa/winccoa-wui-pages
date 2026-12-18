@@ -12,8 +12,13 @@
  *   catalogue) is one datapoint holding a whole JSON document. In a lot, it would travel in full at each change of any
  *   other datapoint of the lot; alone, it travels when it changes. Every line and every view of the page that needs
  *   it shares that subscription, closed with the last one; a late follower gets the last value at once.
+ * - **No read before following** (`connectChecked`, winccoa-wui-pages#109): the answer of a `dpConnect` already
+ *   brings the values; a lot refused before answering (a datapoint that does not exist) is cut in two until the
+ *   datapoints refused alone are found, the others followed.
+ * - **One subscription per group** (`GroupedFollow`, winccoa-wui-pages#109), e.g. per machine: a change sends the
+ *   values of its group only, and a group whose datapoints did not change stays open when the others are redone.
  */
-import { EMPTY, Observable, Subscription, catchError, defer, merge } from 'rxjs';
+import { EMPTY, Observable, Subscription, catchError, defer, merge, tap } from 'rxjs';
 
 /** Most datapoints a single `dpConnect` is given. */
 export const DP_CONNECT_MAX = 100;
@@ -153,5 +158,105 @@ export class SharedFollowSet {
   stop(): void {
     for (const stop of this.follows.values()) stop();
     this.follows.clear();
+  }
+}
+
+export interface ConnectCheckedOptions extends ConnectLotsOptions {
+  /** Datapoints refused alone (missing, not readable): left out, the others followed. */
+  onMissing?: (dps: string[]) => void;
+}
+
+/**
+ * Follow `dps` as {@link connectLots} does, without reading each one first (winccoa-wui-pages#109): the answer of a
+ * `dpConnect` brings the values. A lot refused before its first answer — one datapoint that does not exist fails its
+ * whole `dpConnect` — is cut in two and each half tried again, until the datapoints refused alone are found: given to
+ * `onMissing`, the others followed. A lot that fails once it has answered (channel dropped), or one that could not be
+ * opened at all (backend not connected), ends with `onError`. Without `answer` nothing tells the two apart: a failure
+ * ends its lot.
+ */
+export function connectChecked(api: DpConnectApi, dps: readonly string[], answer: boolean, options: ConnectCheckedOptions = {}): Observable<DpEmission> {
+  const streams = lots([...new Set(dps)], options.max).map((lot) => checkedLot(api, lot, answer, options));
+  return streams.length > 0 ? merge(...streams) : EMPTY;
+}
+
+function checkedLot(api: DpConnectApi, lot: string[], answer: boolean, options: ConnectCheckedOptions): Observable<DpEmission> {
+  return defer(() => {
+    let source: Observable<DpEmission>;
+    try {
+      source = api.dpConnect(lot, answer);
+    } catch (err: unknown) {
+      options.onError?.(lot, err);
+      return EMPTY;
+    }
+    let answered = false;
+    return source.pipe(
+      tap(() => {
+        answered = true;
+      }),
+      catchError((err: unknown) => {
+        if (answered || !answer) {
+          options.onError?.(lot, err);
+          return EMPTY;
+        }
+        if (lot.length === 1) {
+          options.onMissing?.(lot);
+          return EMPTY;
+        }
+        const half = Math.ceil(lot.length / 2);
+        return merge(checkedLot(api, lot.slice(0, half), answer, options), checkedLot(api, lot.slice(half), answer, options));
+      })
+    );
+  });
+}
+
+/** A group's datapoints, as compared from one sync to the next (order and repeats left out). */
+function groupKey(dps: readonly string[]): string {
+  return [...new Set(dps)].sort().join('\n');
+}
+
+/**
+ * Live datapoints followed by group (winccoa-wui-pages#109), e.g. one group per machine: each group is its own
+ * {@link connectChecked} (answer on), so that a change sends the values of its group only. `sync` keeps a group whose
+ * datapoints did not change — nothing sent again —, closes the groups gone or changed, and opens the new or changed
+ * ones. Every emission goes to `onData`.
+ */
+export class GroupedFollow {
+  private readonly open = new Map<string, { key: string; subscription: Subscription }>();
+
+  constructor(
+    private readonly api: DpConnectApi,
+    private readonly onData: (emission: DpEmission) => void,
+    private readonly options: ConnectCheckedOptions = {}
+  ) {}
+
+  /** Follow exactly `groups` (name → datapoints, an empty one followed by nothing); returns the names (re)opened. */
+  sync(groups: ReadonlyMap<string, readonly string[]>): string[] {
+    for (const [name, group] of this.open) {
+      const dps = groups.get(name);
+      if (dps && dps.length > 0 && groupKey(dps) === group.key) continue;
+      group.subscription.unsubscribe();
+      this.open.delete(name);
+    }
+    const opened: string[] = [];
+    for (const [name, dps] of groups) {
+      if (this.open.has(name) || dps.length === 0) continue;
+      // Known as open before its dpConnect starts: a sync called back meanwhile (a datapoint found missing) keeps it.
+      const group = { key: groupKey(dps), subscription: new Subscription() };
+      this.open.set(name, group);
+      group.subscription.add(connectChecked(this.api, dps, true, this.options).subscribe({ next: (e) => this.onData(e) }));
+      opened.push(name);
+    }
+    return opened;
+  }
+
+  /** Close every group. */
+  stop(): void {
+    for (const group of this.open.values()) group.subscription.unsubscribe();
+    this.open.clear();
+  }
+
+  /** Groups open now (tests, diagnosis). */
+  get size(): number {
+    return this.open.size;
   }
 }

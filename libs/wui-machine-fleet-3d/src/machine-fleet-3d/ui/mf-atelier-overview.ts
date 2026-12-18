@@ -14,7 +14,7 @@ import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
 import { OaRxJsApi } from '@etm-professional-control/oa-rx-js-api';
 import { LitElement, css, html, svg, type PropertyValues, type TemplateResult } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
-import { firstValueFrom, type Subscription } from 'rxjs';
+import type { Subscription } from 'rxjs';
 import { container } from 'tsyringe';
 import { normDp } from '../data/dp-utils.js';
 import type { FleetStore } from '../data/fleet-store.js';
@@ -45,7 +45,7 @@ import {
 } from '../types.js';
 import { liveTargets, machineLiveState, refTargets, resolveMachine } from '@visuelconcept-winccoa/wui-fleet-core/state-eval.js';
 import { causesFor } from '@visuelconcept-winccoa/wui-fleet-core/stop-catalogs.js';
-import { connectLots } from '@visuelconcept-winccoa/wui-fleet-core/live-dps.js';
+import { GroupedFollow, type DpEmission } from '@visuelconcept-winccoa/wui-fleet-core/live-dps.js';
 import './mf-ai-prompt.js';
 import './mf-atelier-create-dialog.js';
 import './mf-filter-bar.js';
@@ -56,6 +56,8 @@ import { loadSettingsPages, type FleetSettingsPage } from '../settings-pages.js'
 const MINIMAP_HEIGHT_PX = 110;
 /** Target machine-dot radius on screen (px) ≈ half a synthesis chip (1.4rem). */
 const MINIMAP_DOT_RADIUS_PX = 5.5;
+/** Time the page's tab stays hidden before the states stop being followed (winccoa-wui-pages#109). */
+const LIVE_PAUSE_MS = 30_000;
 
 @customElement('mf-atelier-overview')
 export class MfAtelierOverview extends LitElement {
@@ -87,16 +89,24 @@ export class MfAtelierOverview extends LitElement {
   @state() private liveStates = new Map<string, unknown>();
   /** Stop-cause catalogues: the class of a cause gives a state by cause (winccoa-fra-msp-stma#339). */
   @state() private catalogs: StopCauseCatalog[] = [];
-  /** The state datapoints followed (sorted, joined): a new list of ateliers re-subscribes only when it changes. */
-  private liveKey = '';
+  /**
+   * The state datapoints followed (winccoa-wui-pages#109): the references in a group of their own, then one group per
+   * machine, opened once its references are known; a group whose datapoints did not change stays open.
+   */
+  private liveFollow: GroupedFollow | null = null;
+  /** Datapoints refused alone (missing, not readable), normalized: a reference among them names nothing. */
+  private missingDps = new Set<string>();
   /** A WinCC OA runtime answers (null: not asked yet); without one (demo host), the stored states stay. */
   private runtimeFound: boolean | null = null;
-  private liveSub: Subscription | null = null;
+  /** The states are not followed while the page's tab stays hidden (winccoa-wui-pages#109). */
+  private livePaused = false;
+  private pauseTimer = 0;
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.settingsSub = settingsCache.watch(['fleet-filter'], () => (this.filter = loadFleetFilter()));
     void loadSettingsPages().then((pages) => this.watchPageRoles(pages));
+    document.addEventListener('visibilitychange', this.onTabVisibility);
   }
 
   override disconnectedCallback(): void {
@@ -105,10 +115,36 @@ export class MfAtelierOverview extends LitElement {
     this.settingsSub = null;
     this.pageRoleSubs.forEach((s) => s.unsubscribe());
     this.pageRoleSubs = [];
-    this.liveSub?.unsubscribe();
-    this.liveSub = null;
-    this.liveKey = '';
+    this.liveFollow?.stop();
+    this.liveFollow = null;
+    document.removeEventListener('visibilitychange', this.onTabVisibility);
+    clearTimeout(this.pauseTimer);
+    this.pauseTimer = 0;
+    this.livePaused = false;
   }
+
+  /**
+   * The page's tab hidden for {@link LIVE_PAUSE_MS}: the states stop being followed (winccoa-wui-pages#109); shown
+   * again, they are followed anew, their current values first.
+   */
+  private readonly onTabVisibility = (): void => {
+    if (!document.hidden) {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = 0;
+      if (this.livePaused) {
+        this.livePaused = false;
+        this.watchStates();
+      }
+      return;
+    }
+    if (this.livePaused || this.pauseTimer) return;
+    this.pauseTimer = window.setTimeout(() => {
+      this.pauseTimer = 0;
+      this.livePaused = true;
+      this.liveFollow?.stop();
+      this.liveFollow = null;
+    }, LIVE_PAUSE_MS);
+  };
 
   protected override updated(changed: PropertyValues): void {
     // A reference that names another datapoint (a machine reassigned, #376) changes what is followed.
@@ -119,60 +155,48 @@ export class MfAtelierOverview extends LitElement {
   /**
    * Follow the state inputs and stop-cause sources of every machine of the ateliers (winccoa-fra-msp-stma#339), so
    * that the cards' dots and counts show the state the machines are in now, as the atelier view does, and not the
-   * state stored with each machine.
+   * state stored with each machine. As the atelier view (winccoa-wui-pages#109): the references first, then each
+   * machine in its own `dpConnect`, without reading each datapoint before — a reference naming another datapoint
+   * (a machine reassigned, #376) redoes that machine only.
    */
   private watchStates(): void {
-    // Each machine's references too (#376), and its bindings as they name them now.
+    if (this.livePaused) return;
     const read = (dpe: string): unknown => this.liveStates.get(normDp(dpe));
-    const followed = (m: MachineDef): string[] => [...refTargets(m), ...liveTargets(resolveMachine(m, read)).map((t) => t.dpe)];
-    const dps = [...new Set(this.ateliers.flatMap((a) => a.machines.flatMap(followed)))].sort();
-    const key = dps.join('|');
-    if (key === this.liveKey) return;
-    this.liveKey = key;
-    this.liveSub?.unsubscribe();
-    this.liveSub = null;
-    if (dps.length === 0) return;
-    let api: OaRxJsApi;
-    try {
-      api = container.resolve<OaRxJsApi>(OaRxJsApi);
-    } catch {
-      return; // No WinCC OA runtime (standalone / demo host): the stored states stay.
+    const known = (dpe: string): boolean => this.liveStates.has(normDp(dpe)) || this.missingDps.has(normDp(dpe));
+    const refs = new Set<string>();
+    const groups = new Map<string, string[]>();
+    for (const a of this.ateliers) {
+      for (const m of a.machines) {
+        const own = refTargets(m);
+        for (const dpe of own) refs.add(dpe);
+        if (own.every(known)) groups.set(`${a.id}/${m.id}`, liveTargets(resolveMachine(m, read)).map((t) => t.dpe));
+      }
     }
-    void this.connectStates(api, dps, key);
+    groups.set('refs', [...refs]);
+    if (!this.liveFollow) {
+      if ([...groups.values()].every((dps) => dps.length === 0)) return;
+      let api: OaRxJsApi;
+      try {
+        api = container.resolve<OaRxJsApi>(OaRxJsApi);
+      } catch {
+        return; // No WinCC OA runtime (standalone / demo host): the stored states stay.
+      }
+      this.liveFollow = new GroupedFollow(api, (data) => this.onStates(data), { onMissing: (dps) => this.onMissing(dps) });
+    }
+    this.liveFollow.sync(groups);
   }
 
-  /**
-   * A one-shot read keeps the datapoints that exist (one missing would fail its whole `dpConnect`), then they are
-   * followed in lots of at most 100 datapoints (winccoa-wui-pages#107): every machine of every atelier is here.
-   */
-  private async connectStates(api: OaRxJsApi, dps: string[], key: string): Promise<void> {
-    const results = await Promise.allSettled(dps.map((dp) => firstValueFrom(api.dpGet(dp))));
-    if (key !== this.liveKey) return;
-    const live = new Map(this.liveStates);
-    const valid: string[] = [];
-    for (const [i, dp] of dps.entries()) {
-      const result = results[i];
-      if (result.status !== 'fulfilled') continue;
-      valid.push(dp);
-      live.set(normDp(dp), result.value);
-    }
-    this.liveStates = live;
-    if (valid.length === 0) return;
-    try {
-      this.liveSub = connectLots(api, valid, true).subscribe({
-        next: (data: { dp: string[]; value: unknown[] }) => {
-          if (key !== this.liveKey) return;
-          const next = new Map(this.liveStates);
-          for (const [i, dp] of data.dp.entries()) next.set(normDp(dp), data.value[i]);
-          this.liveStates = next;
-        },
-        error: () => {
-          // Live channel dropped: keep the last values.
-        }
-      });
-    } catch {
-      // Backend not connected: keep the values read.
-    }
+  /** Values received: the cards' states computed again. */
+  private onStates(data: DpEmission): void {
+    const next = new Map(this.liveStates);
+    for (const [i, dp] of data.dp.entries()) next.set(normDp(dp), data.value[i]);
+    this.liveStates = next;
+  }
+
+  /** Datapoints refused alone: left out; a reference among them names nothing, its machine followed all the same. */
+  private onMissing(dps: string[]): void {
+    for (const dp of dps) this.missingDps.add(normDp(dp));
+    this.watchStates();
   }
 
   /**

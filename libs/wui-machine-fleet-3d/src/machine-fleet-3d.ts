@@ -32,6 +32,7 @@ import { canEditFleet, canEditFleet$ } from '@visuelconcept-winccoa/wui-kit/data
 import { FleetStore } from '@visuelconcept-winccoa/wui-fleet-core/data/fleet-store.js';
 import { settingsCache } from '@visuelconcept-winccoa/wui-fleet-core/settings-cache.js';
 import { landingAtelier } from '@visuelconcept-winccoa/wui-fleet-core/user-views.js';
+import { MACHINE_LIVE_FIELDS } from '@visuelconcept-winccoa/wui-fleet-core/persisted.js';
 import '@visuelconcept-winccoa/wui-fleet-core/fleet-settings-service.js';
 // The page requires fleet-closures: its writes go through /api/fleet (not the embeddable fleet-view).
 import '@visuelconcept-winccoa/wui-fleet-core/data/guarded-writes.js';
@@ -57,27 +58,6 @@ const HEADER_CONFIG = {
     config: { 'en_US.utf8': 'Machine Fleet', 'fr.utf8': 'Machine Fleet', 'de_AT.utf8': 'Maschinenpark' }
   }
 } as const;
-/**
- * Machine fields driven live by `dpConnect` (not by a user edit) — stripped before
- * auditing so live-value churn never produces a spurious atelier UPDATE row.
- */
-const MACHINE_LIVE_FIELDS = new Set<string>([
-  'state',
-  'connected',
-  'stopCause',
-  'stopCauseLabel',
-  'workOrder',
-  'operation',
-  'alarmCode',
-  'tiltAngle',
-  // Server-computed KPI values pushed live by the editor's dpConnect (not config).
-  'kpiCalcValues',
-  'kpiCalcColors',
-  // Composite ALI risk resolved live from the linked asset (the link id is config).
-  'aliRiskScore',
-  'aliRiskLabel',
-  'aliRiskColor'
-]);
 /** Atelier config fields traced in the audit trail (old → new); camera viewpoints + live state excluded. */
 const ATELIER_AUDIT_FIELDS = ['name', 'building', 'display', 'mappings', 'trsThresholds', 'machines'] as const;
 
@@ -130,6 +110,8 @@ export class WuiMachineFleet3d extends LitElement {
   @property({ attribute: 'atelier' }) atelierId = '';
 
   @state() private ateliers: Atelier[] = [];
+  /** `ateliers` holds every atelier (the overview), not only the one arrived on (winccoa-wui-pages#109). */
+  private allRead = false;
   @state() private active: Atelier | null = null;
   /** Bumped to open the atelier view anew, on the atelier as saved now (#402, its « Reload »). */
   @state() private viewKey = 0;
@@ -246,8 +228,13 @@ export class WuiMachineFleet3d extends LitElement {
 
   private async refresh(): Promise<void> {
     this.loading = true;
-    const [ateliers, settings] = await Promise.all([this.store.listAteliers(), this.store.readModuleSettings()]);
+    // Arriving on an atelier: its document alone (winccoa-wui-pages#109), not every atelier's.
+    const [ateliers, settings] = await Promise.all([
+      this.atelierId ? this.store.getAtelier(this.atelierId).then((a) => (a ? [a] : [])) : this.store.listAteliers(),
+      this.store.readModuleSettings()
+    ]);
     this.ateliers = ateliers;
+    this.allRead = !this.atelierId;
     this.moduleSettings = settings;
     this.offline = this.store.offline;
     // Provision the audit-trail DP early (best-effort), but only with a real backend.
@@ -327,8 +314,11 @@ export class WuiMachineFleet3d extends LitElement {
 
   /** The atelier view opened anew on the atelier as saved now (#402): someone else changed it. */
   private async reloadActive(): Promise<void> {
-    this.ateliers = await this.store.listAteliers();
-    this.active = this.ateliers.find((a) => a.id === this.atelierId) ?? null;
+    // The open atelier alone is read again (winccoa-wui-pages#109).
+    const fresh = await this.store.getAtelier(this.atelierId);
+    const others = this.ateliers.filter((a) => a.id !== this.atelierId);
+    this.ateliers = fresh ? [...others, fresh] : others;
+    this.active = fresh ?? null;
     this.viewKey += 1;
   }
 
@@ -354,6 +344,12 @@ export class WuiMachineFleet3d extends LitElement {
   }
 
   private async clearOtherLandings(keep: string): Promise<void> {
+    // Arrived on an atelier, only it was read (winccoa-wui-pages#109): the others are read now, for their mark.
+    if (!this.allRead) {
+      const all = await this.store.listAteliers();
+      this.ateliers = all.map((a) => this.ateliers.find((known) => known.id === a.id) ?? a);
+      this.allRead = true;
+    }
     for (const other of this.ateliers.filter((a) => a.id !== keep && a.landing)) {
       const cleared = { ...other, landing: undefined };
       await this.store.saveAtelier(cleared);

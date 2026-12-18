@@ -47,7 +47,9 @@ import type { FleetStore } from '../data/fleet-store.js';
 import { authHeaders } from '../data/fleet-api.js';
 import { loadSiteSymbols, type SiteSymbols } from '../data/site-symbols.js';
 import { lineTable, translatedValue } from '@visuelconcept-winccoa/wui-fleet-core/lookup.js';
-import { SharedFollowSet, connectLots } from '@visuelconcept-winccoa/wui-fleet-core/live-dps.js';
+import { GroupedFollow, SharedFollowSet } from '@visuelconcept-winccoa/wui-fleet-core/live-dps.js';
+import { persistedAtelier } from '@visuelconcept-winccoa/wui-fleet-core/persisted.js';
+import { livePlan, type DpTarget } from '../live-plan.js';
 import {
   MSG,
   confirmDeleteAtelierMsg,
@@ -77,7 +79,7 @@ import {
 type VpScope = 'public' | 'mine';
 import './mf-symbol-wizard.js';
 import { causesFor } from '@visuelconcept-winccoa/wui-fleet-core/stop-catalogs.js';
-import { liveState, liveTargets, refTargets, refValue, resolveMachine } from '@visuelconcept-winccoa/wui-fleet-core/state-eval.js';
+import { liveState, refTargets, refValue, resolveMachine } from '@visuelconcept-winccoa/wui-fleet-core/state-eval.js';
 import {
   DEFAULT_NAV_CORNER,
   DEFAULT_STATE_MAPPINGS,
@@ -166,39 +168,14 @@ interface DpEmission {
   dp: string[];
   value: unknown[];
 }
-type DpKind =
-  | 'input'
-  | 'kpi'
-  | 'kpiCalc'
-  | 'cause'
-  | 'workOrder'
-  | 'operation'
-  | 'alarmCode'
-  | 'comm'
-  | 'tilt'
-  | 'ref';
-interface DpTarget {
-  machineId: string;
-  kind: DpKind;
-  /** For kind 'ref': the reference's datapoint element (normalized), whose value names a datapoint (#376). */
-  ref?: string;
-  kpiIndex?: number;
-  /** For kind 'kpiCalc': the MachineKpi.id this server DP feeds. */
-  kpiCalcId?: string;
-  /** For kind 'input': the input of the machine's mapping (winccoa-fra-msp-stma#339). */
-  input?: string;
-  /** For kind 'cause': the rank of the stop-cause source. */
-  cause?: number;
-}
-
-/** DP-name prefix used by the kpiCalc manager for its per-KPI datapoints. */
-const KPI_CALC_PREFIX = 'MachineFleet3D_Kpi_';
-/** Mirror of the manager's id→DP-name sanitiser. */
-function sanitizeKpiId(id: string): string {
-  return id.replaceAll(/[^A-Za-z0-9_]/g, '_');
-}
 
 const SAVE_DEBOUNCE_MS = 500;
+/** Nobody looking at the view (tab hidden, view off screen) this long: its live data pauses (winccoa-wui-pages#109). */
+const LIVE_PAUSE_MS = 30_000;
+/** A reference that does not answer this long is taken as naming nothing: its machine is followed all the same. */
+const REFS_WAIT_MS = 10_000;
+/** A write of the atelier this soon after this view sent a save is that save (winccoa-wui-pages#109). */
+const OWN_WRITE_MS = 15_000;
 /** Delay (ms) after the last camera move before the viewer's camera is remembered: a glide (900 ms) has ended. */
 const VIEW_SAVE_DELAY_MS = 1200;
 const ORBIT_STEP = 0.26;
@@ -343,7 +320,25 @@ export class MfAtelierView extends LitElement {
   private resizeObserver: ResizeObserver | null = null;
   private visibility: IntersectionObserver | null = null;
   private readonly api = this.resolveApi();
-  private dpSubscription = new Subscription();
+  /**
+   * The live datapoints (winccoa-wui-pages#109): the references in a group of their own, then one group per machine —
+   * a change sends its machine's values only, and a machine redone leaves the others' subscriptions as they are.
+   */
+  private liveFollow: GroupedFollow | null = null;
+  /** Last value received of each datapoint followed (normalized): given again to the targets when they are rebuilt. */
+  private lastValues = new Map<string, unknown>();
+  /** Datapoints refused alone (missing, not readable), normalized: a machine with no other input shows no data. */
+  private missingDps = new Set<string>();
+  /** The live data is paused: nobody looks at the view (winccoa-wui-pages#109). */
+  private livePaused = false;
+  private pauseTimer = 0;
+  /** The page's tab is hidden; the view is on screen (its viewport intersects). */
+  private tabHidden = false;
+  private onScreen = true;
+  /** Until the references answer: then a reference still unknown is taken as naming nothing. */
+  private refsWaitTimer = 0;
+  /** This view's saves sent and not seen written yet (time sent): their writes are not someone else's (#402). */
+  private ownWrites: number[] = [];
   /** The viewer's settings (filters, bubbles, display toggles), read again on every login. */
   private settingsSub: Subscription | null = null;
   // One DP can drive several targets (e.g. the same DP bound to the state AND a
@@ -358,8 +353,6 @@ export class MfAtelierView extends LitElement {
   /** Values received for each machine's state (winccoa-fra-msp-stma#339): its inputs by key, its cause sources by rank. */
   private liveInputs = new Map<string, Record<string, unknown>>();
   private liveCauses = new Map<string, unknown[]>();
-  /** Bumped each (re)subscribe so stale async validation results are ignored. */
-  private subGen = 0;
   private saveTimer = 0;
   private loaded = false;
   /** The canvas's WebGL context was released (forceContextLoss): a new scene needs a new canvas. */
@@ -535,10 +528,14 @@ export class MfAtelierView extends LitElement {
     });
     this.resizeObserver.observe(this.viewportEl);
     this.visibility = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) this.scene?.start();
+      this.onScreen = entries.some((e) => e.isIntersecting);
+      if (this.onScreen) this.scene?.start();
       else this.scene?.stop();
+      this.watchAttention();
     });
     this.visibility.observe(this.viewportEl);
+    this.tabHidden = document.hidden;
+    document.addEventListener('visibilitychange', this.onTabVisibility);
   }
 
   /** Release everything setupScene created: timers, observers, live data, WebGL. */
@@ -558,12 +555,14 @@ export class MfAtelierView extends LitElement {
     this.reframeFrame = 0;
     this.visibility?.disconnect();
     this.visibility = null;
-    // A dpGet validation still in flight must not open a dpConnect after this.
-    this.subGen += 1;
-    this.dpSubscription.unsubscribe();
+    this.stopLive();
+    clearTimeout(this.pauseTimer);
+    this.pauseTimer = 0;
+    this.livePaused = false;
+    document.removeEventListener('visibilitychange', this.onTabVisibility);
     this.dpTargets = new Map();
-    this.tableFollows?.stop();
-    this.tableFollows = null;
+    this.lastValues = new Map();
+    this.missingDps = new Set();
     this.lookupTables = new Map();
     this.stopCollaboration();
     if (this.scene) {
@@ -1416,17 +1415,35 @@ export class MfAtelierView extends LitElement {
     const api = this.api;
     if (!api) return;
     try {
-      this.atelierSub = api.dpConnect([`MachineFleet3D_${this.atelier.id}.json`], true).subscribe({
-        next: (data: DpEmission) => {
-          const change = remoteChange(data.value[0], this.baseRevision, lock.client);
-          if (change) this.remoteSave = { by: change.by, at: change.at };
-        },
+      // The time of the atelier's last write, not the atelier (winccoa-wui-pages#109): its document, ~200 kB, came at
+      // opening and again at every save, this view's own included, in every open view. It is read for a save made
+      // elsewhere only.
+      this.atelierSub = api.dpConnect([`MachineFleet3D_${this.atelier.id}.json:_online.._stime`], false).subscribe({
+        next: () => void this.onAtelierWritten(api, lock.client),
         error: () => {
           // Live channel dropped: no word of others' saves until it is back.
         }
       });
     } catch {
       // Backend not connected.
+    }
+  }
+
+  /** The atelier's datapoint written: this view's save, or someone else's, whose revision and author are read. */
+  private async onAtelierWritten(api: OaRxJsApi, client: string): Promise<void> {
+    const now = Date.now();
+    this.ownWrites = this.ownWrites.filter((sent) => now - sent < OWN_WRITE_MS);
+    if (this.ownWrites.length > 0) {
+      this.ownWrites.shift();
+      return;
+    }
+    try {
+      const raw: unknown = await firstValueFrom(api.dpGet(`MachineFleet3D_${this.atelier.id}.json`));
+      const value = raw && typeof raw === 'object' && !Array.isArray(raw) && 'value' in raw ? (raw as { value: unknown }).value : raw;
+      const change = remoteChange(value, this.baseRevision, client);
+      if (change) this.remoteSave = { by: change.by, at: change.at };
+    } catch {
+      // Not readable now: the next write tells again.
     }
   }
 
@@ -2003,6 +2020,8 @@ export class MfAtelierView extends LitElement {
       }
       const atelier = stamped(this.buildAtelier(), this.baseRevision, currentUserName(), this.editLock?.client ?? '');
       this.baseRevision = atelier.revision ?? this.baseRevision;
+      // Its write, seen live, is this view's (#402, winccoa-wui-pages#109).
+      this.ownWrites.push(Date.now());
       this.dispatchEvent(
         new CustomEvent('wui:save', { detail: atelier, bubbles: true, composed: true })
       );
@@ -2010,7 +2029,8 @@ export class MfAtelierView extends LitElement {
   }
 
   private exportAtelier(): void {
-    downloadJson(this.buildAtelier(), `atelier-${this.atelier.id}.json`);
+    // As saved: its configuration, not the values received live (winccoa-wui-pages#109).
+    downloadJson(persistedAtelier(this.buildAtelier()), `atelier-${this.atelier.id}.json`);
   }
 
   private triggerImport(): void {
@@ -2051,13 +2071,6 @@ export class MfAtelierView extends LitElement {
     } catch {
       return null;
     }
-  }
-
-  private addTarget(dp: string, target: DpTarget): void {
-    const key = normDp(dp);
-    const list = this.dpTargets.get(key) ?? [];
-    list.push(target);
-    this.dpTargets.set(key, list);
   }
 
   /**
@@ -2101,80 +2114,140 @@ export class MfAtelierView extends LitElement {
     if (touched) this.machines = [...this.machines];
   }
 
+  /**
+   * Follow the live datapoints of the machines as they are now (winccoa-wui-pages#109): their references first, in a
+   * group of their own; then, once a machine's references are known, its own group — its state inputs, stop-cause
+   * sources, information datapoints, server KPIs and the lines it shows. A group whose datapoints did not change stays
+   * open (nothing sent again): a reference naming another datapoint redoes its machine only. The values already
+   * received are given again to the targets rebuilt here.
+   */
   private resubscribeDps(): void {
-    this.dpSubscription.unsubscribe();
-    this.dpSubscription = new Subscription();
-    this.dpTargets = new Map();
-
+    const plan = livePlan(this.machines, this.refValues);
+    this.dpTargets = plan.targets;
     this.liveInputs = new Map();
     this.liveCauses = new Map();
     this.lineSources = new Map();
-    const dps: string[] = [];
-    // The tables of the lines translated through one (#373): followed apart, never in the lots (winccoa-wui-pages#107).
-    const tables = new Set<string>();
-    for (const def of this.machines) {
-      // Its references followed (#376); its bindings as they name them now — one without its reference's value is
-      // left out until it has one.
-      for (const dpe of refTargets(def)) {
-        this.addTarget(dpe, { machineId: def.id, kind: 'ref', ref: normDp(dpe) });
-        dps.push(dpe);
-      }
-      const m = resolveMachine(def, (dpe) => this.refValues.get(normDp(dpe)));
-      // The state from the inputs of the machine's mapping and its stop-cause sources, computed here as the
-      // recorder does (winccoa-fra-msp-stma#339). Keyed by normalized name: the server echoes a canonical DP
-      // name (system prefix, :_original.._value, trailing dot) that won't match the raw bound string otherwise.
-      for (const t of liveTargets(m)) {
-        this.addTarget(t.dpe, t.input !== undefined ? { machineId: m.id, kind: 'input', input: t.input } : { machineId: m.id, kind: 'cause', cause: t.cause });
-        dps.push(t.dpe);
-      }
-      const kpis = m.kpis ?? [];
-      for (const [kpiIndex, k] of kpis.entries()) {
-        if (k.dp) {
-          this.addTarget(k.dp, { machineId: m.id, kind: 'kpi', kpiIndex });
-          dps.push(k.dp);
-          // A line translated through a table (the contract of the article, #373): the table followed too, unless a
-          // segment of the line's value replaces it.
-          const table = lineTable(k);
-          if (table) tables.add(table);
-        } else if (def.kpis?.[kpiIndex]?.dp) {
-          // Through a reference without a value: no value shown, rather than the last one of another datapoint.
-          const kpi = def.kpis[kpiIndex];
-          if (kpi.value !== undefined) delete kpi.value;
-        }
-      }
-      // Server-computed KPIs: read the value the kpiCalc manager writes/archives.
-      for (const k of m.kpiCalcs ?? []) {
-        const dp = `${KPI_CALC_PREFIX}${sanitizeKpiId(m.id)}_${sanitizeKpiId(k.id)}.value`;
-        this.addTarget(dp, { machineId: m.id, kind: 'kpiCalc', kpiCalcId: k.id });
-        dps.push(dp);
-      }
-      const infoDps: [string | undefined, DpKind][] = [
-        [m.workOrderDp, 'workOrder'],
-        [m.operationDp, 'operation'],
-        [m.alarmCodeDp, 'alarmCode'],
-        [m.commDp, 'comm'],
-        [m.tiltDp, 'tilt']
-      ];
-      for (const [dp, kind] of infoDps) {
-        if (dp) {
-          this.addTarget(dp, { machineId: m.id, kind });
-          dps.push(dp);
-        }
-      }
-      // OF, operation, alarm code through a reference without a value: none shown (#376).
-      if (def.workOrderDp && !m.workOrderDp) delete def.workOrder;
-      if (def.operationDp && !m.operationDp) delete def.operation;
-      if (def.alarmCodeDp && !m.alarmCodeDp) delete def.alarmCode;
+    // Through a reference without a value: nothing shown, rather than the last value of another datapoint (#376).
+    for (const u of plan.unresolved) {
+      const def = this.machines.find((m) => m.id === u.machineId);
+      if (!def) continue;
+      for (const i of u.kpiIndexes) if (def.kpis?.[i]) delete def.kpis[i].value;
+      for (const field of u.fields) delete def[field];
     }
     const api = this.api;
-    if (!api) return;
-    this.followTables(api, tables);
-    if (dps.length === 0) {
-      ++this.subGen;
-      if (this.markNoData(new Set())) this.machines = [...this.machines];
+    if (!api || this.livePaused) return;
+    this.followTables(api, plan.tables);
+    this.liveFollow ??= new GroupedFollow(api, (data) => this.onDpData(data), { onMissing: (dps) => this.onMissingDps(dps) });
+    this.liveFollow.sync(plan.groups);
+    this.waitForRefs(plan.refs);
+    let touched = this.replayValues();
+    if (this.markNoData(this.withInput())) touched = true;
+    if (touched) this.machines = [...this.machines];
+  }
+
+  /** The machine's references all have a value, or are known to name nothing. */
+  private refsKnown(def: MachineDef): boolean {
+    return refTargets(def).every((dpe) => this.refValues.has(normDp(dpe)));
+  }
+
+  /**
+   * The values already received, given to the targets as they are now: a group kept open sends nothing again. The
+   * values of the datapoints no longer followed are forgotten.
+   */
+  private replayValues(): boolean {
+    let touched = false;
+    for (const key of [...this.lastValues.keys()]) {
+      const targets = this.dpTargets.get(key);
+      if (!targets) {
+        this.lastValues.delete(key);
+        continue;
+      }
+      const raw = this.lastValues.get(key);
+      for (const target of targets) if (target.kind !== 'ref' && this.applyDpValue(target, raw)) touched = true;
+    }
+    return touched;
+  }
+
+  /** A reference that does not answer (channel down, refused) does not hold its machine: after a while, it names nothing. */
+  private waitForRefs(refs: readonly string[]): void {
+    if (this.refsWaitTimer || refs.every((dpe) => this.refValues.has(normDp(dpe)))) return;
+    this.refsWaitTimer = window.setTimeout(() => {
+      this.refsWaitTimer = 0;
+      let changed = false;
+      for (const dpe of refs) {
+        if (this.refValues.has(normDp(dpe))) continue;
+        this.refValues.set(normDp(dpe), '');
+        changed = true;
+      }
+      if (changed) this.scheduleResubscribe();
+    }, REFS_WAIT_MS);
+  }
+
+  /**
+   * Datapoints refused alone (missing, not readable), left out of their group by `connectChecked`: a reference among
+   * them names nothing, and a machine with no other input shows no data — as the `dpGet` read did before.
+   */
+  private onMissingDps(dps: string[]): void {
+    let refsChanged = false;
+    for (const dp of dps) {
+      const key = normDp(dp);
+      this.missingDps.add(key);
+      for (const target of this.dpTargets.get(key) ?? []) {
+        if (target.kind !== 'ref' || !target.ref || this.refValues.has(target.ref)) continue;
+        this.refValues.set(target.ref, '');
+        refsChanged = true;
+      }
+    }
+    if (refsChanged) this.scheduleResubscribe();
+    if (this.markNoData(this.withInput())) this.machines = [...this.machines];
+  }
+
+  /** The machines not to show without data: one of their inputs exists, or their references are not known yet. */
+  private withInput(): Set<string> {
+    const out = new Set<string>();
+    for (const def of this.machines) if (!this.refsKnown(def)) out.add(def.id);
+    for (const [key, targets] of this.dpTargets) {
+      if (this.missingDps.has(key)) continue;
+      for (const target of targets) if (target.kind === 'input') out.add(target.machineId);
+    }
+    return out;
+  }
+
+  /** Close every live subscription, tables included; the values received stay shown. */
+  private stopLive(): void {
+    this.liveFollow?.stop();
+    this.liveFollow = null;
+    clearTimeout(this.refsWaitTimer);
+    this.refsWaitTimer = 0;
+    this.tableFollows?.stop();
+    this.tableFollows = null;
+  }
+
+  private readonly onTabVisibility = (): void => {
+    this.tabHidden = document.hidden;
+    this.watchAttention();
+  };
+
+  /**
+   * Nobody looking at the view — its tab hidden, or the view off screen — for {@link LIVE_PAUSE_MS}: its live data
+   * stops (winccoa-wui-pages#109); looked at again, it follows them anew, their current values first.
+   */
+  private watchAttention(): void {
+    if (!this.tabHidden && this.onScreen) {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = 0;
+      if (this.livePaused) {
+        this.livePaused = false;
+        if (this.scene) this.resubscribeDps();
+      }
       return;
     }
-    void this.connectValidDps(api, [...new Set(dps)], ++this.subGen);
+    if (this.livePaused || this.pauseTimer) return;
+    this.pauseTimer = window.setTimeout(() => {
+      this.pauseTimer = 0;
+      this.livePaused = true;
+      this.stopLive();
+    }, LIVE_PAUSE_MS);
   }
 
   private resolvedCache: { src: Machine; key: string; out: Machine } | null = null;
@@ -2213,48 +2286,13 @@ export class MfAtelierView extends LitElement {
     return touched;
   }
 
-  /**
-   * Validate the candidate datapoints with a one-shot dpGet (which doubles as an
-   * initial value seed), drop the ones that don't exist / aren't readable, then
-   * follow the survivors in lots of at most 100 datapoints (winccoa-wui-pages#107).
-   * The generation token discards results from a subscription that has since been superseded.
-   */
-  private async connectValidDps(api: OaRxJsApi, dps: string[], gen: number): Promise<void> {
-    const results = await Promise.allSettled(dps.map((dp) => firstValueFrom(api.dpGet(dp))));
-    if (gen !== this.subGen) return;
-    const valid: string[] = [];
-    const withInput = new Set<string>();
-    let touched = false;
-    for (const [i, dp] of dps.entries()) {
-      const result = results[i];
-      if (result.status !== 'fulfilled') continue; // missing / unreadable → exclude
-      valid.push(dp);
-      for (const target of this.dpTargets.get(normDp(dp)) ?? []) {
-        if (target.kind === 'input') withInput.add(target.machineId);
-        if (this.applyDpValue(target, result.value)) touched = true;
-      }
-    }
-    if (this.markNoData(withInput)) touched = true;
-    if (touched) this.machines = [...this.machines];
-    if (valid.length === 0) return;
-    try {
-      this.dpSubscription.add(
-        connectLots(api, valid, true).subscribe({
-          next: (data: DpEmission) => this.onDpData(data),
-          error: () => {
-            // Live channel dropped — keep the seeded values.
-          }
-        })
-      );
-    } catch {
-      // Backend not connected — keep the seeded values.
-    }
-  }
-
   private onDpData(data: DpEmission): void {
     let touched = false;
     for (const [i, dp] of data.dp.entries()) {
-      for (const target of this.dpTargets.get(normDp(dp)) ?? []) {
+      const key = normDp(dp);
+      this.lastValues.set(key, data.value[i]);
+      this.missingDps.delete(key);
+      for (const target of this.dpTargets.get(key) ?? []) {
         if (this.applyDpValue(target, data.value[i])) touched = true;
       }
     }
