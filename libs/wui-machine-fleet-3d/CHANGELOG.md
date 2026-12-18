@@ -3,6 +3,35 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
+## 0.10.0 — 2026-12-18
+
+Requires wui-fleet-core `^0.3.4`.
+
+WebSocket traffic of the Machine Fleet pages (winccoa-wui-pages#109):
+
+- **Only the lines shown are followed**: the atelier view subscribes to the lines a machine shows (in its bubble or
+  its popup, within their limit of 10 items) and to its context lines (filters, fixed values); a line shown nowhere is
+  no longer followed. On a large atelier, more than half of the lines were never shown.
+- **One subscription per machine**: the references of the atelier (#376) in a group of their own, then each machine's
+  datapoints (state inputs, stop causes, work order, operation, alarm code, communication, tilt, server KPIs, lines
+  shown) in its own `dpConnect` (wui-fleet-core `GroupedFollow`, `live-plan.ts`), opened once its references are known.
+  A change sends that machine's values only (about ten), no longer those of a lot of 100; a reference that names
+  another datapoint redoes its machine only; the values already received are given again to the machine redone. The
+  overview of the ateliers follows the states the same way.
+- **No reading before subscribing**: the datapoints are no longer each read with `dpGet` before the subscription; a
+  missing one is found by the subscription (wui-fleet-core `connectChecked`), left out, and its machine shows "not
+  connected" as before when none of its state inputs exists.
+- **Paused when nobody looks**: the atelier view stops its live data when its tab stays hidden, or the view off
+  screen, for 30 s; the overview when its tab stays hidden for 30 s. Looked at again, they subscribe anew, the current
+  values first.
+- **Others' saves known without reading the document at each save**: the atelier view follows the time the atelier's
+  datapoint was written (`.json:_online.._stime`), no longer the document itself (about 200 kB sent to each open view
+  at each save); the document is read only when someone else wrote it, for their name and revision (#402).
+- **The live values no longer saved**: an atelier is saved, and exported, without the values its view received
+  (wui-fleet-core `persistedAtelier`).
+- **Arriving on an atelier reads that atelier only**: the page reads every atelier only for the overview (or when an
+  atelier becomes the default page, to clear the others' mark), no longer at each opening or reload of an atelier.
+
 ## 0.9.0 — 2026-12-17
 
 Requires wui-fleet-core `^0.3.3`.

@@ -4,7 +4,18 @@
 /** Live subscriptions in lots of 100 and shared tables (winccoa-wui-pages#107). */
 import { Observable, Subject, firstValueFrom, toArray } from 'rxjs';
 import { describe, expect, it } from 'vitest';
-import { DP_CONNECT_MAX, SharedFollowSet, connectLots, followShared, lots, sharedCount, type DpConnectApi, type DpEmission } from './live-dps.js';
+import {
+  DP_CONNECT_MAX,
+  GroupedFollow,
+  SharedFollowSet,
+  connectChecked,
+  connectLots,
+  followShared,
+  lots,
+  sharedCount,
+  type DpConnectApi,
+  type DpEmission
+} from './live-dps.js';
 
 /** A scripted OaRxJsApi: each dpConnect is recorded with the subject that feeds it, and whether it was closed. */
 function fakeApi(options: { throwFor?: (dps: string[]) => boolean } = {}) {
@@ -187,5 +198,138 @@ describe('SharedFollowSet', () => {
     set.stop();
     expect(connects.every((c) => c.closed)).toBe(true);
     expect(sharedCount(api)).toBe(0);
+  });
+});
+
+/** A WinCC OA that refuses, before any answer, every dpConnect naming one of `missing` (it fails as a block). */
+function refusingApi(missing: readonly string[]) {
+  const connects: { dps: string[]; feed: Subject<DpEmission>; closed: boolean; refused: boolean }[] = [];
+  const api: DpConnectApi = {
+    dpConnect: (dpName) => {
+      const dps = Array.isArray(dpName) ? dpName : [dpName];
+      const refused = dps.some((d) => missing.includes(d));
+      const record = { dps, feed: new Subject<DpEmission>(), closed: false, refused };
+      connects.push(record);
+      return new Observable<DpEmission>((subscriber) => {
+        if (refused) {
+          subscriber.error(new Error('datapoint does not exist'));
+          return undefined;
+        }
+        const sub = record.feed.subscribe(subscriber);
+        return () => {
+          sub.unsubscribe();
+          record.closed = true;
+        };
+      });
+    }
+  };
+  return { api, connects };
+}
+
+describe('connectChecked (winccoa-wui-pages#109)', () => {
+  it('follows the lots as connectLots does when every datapoint exists', () => {
+    const { api, connects } = refusingApi([]);
+    const sub = connectChecked(api, names(150), true).subscribe();
+    expect(connects.map((c) => c.dps.length)).toEqual([100, 50]);
+    sub.unsubscribe();
+    expect(connects.every((c) => c.closed)).toBe(true);
+  });
+
+  it('cuts a refused lot in two until the missing datapoints are found, and follows the others', () => {
+    const { api, connects } = refusingApi(['P2.value', 'P5.value']);
+    const missing: string[] = [];
+    const seen: unknown[] = [];
+    connectChecked(api, names(8), true, { onMissing: (dps) => missing.push(...dps) }).subscribe((e) => seen.push(e.dp[0]));
+    expect(missing.sort()).toEqual(['P2.value', 'P5.value']);
+    const followed = connects.filter((c) => !c.refused).flatMap((c) => c.dps).sort();
+    expect(followed).toEqual(['P0.value', 'P1.value', 'P3.value', 'P4.value', 'P6.value', 'P7.value']);
+    // Each datapoint that exists is followed once.
+    expect(new Set(followed).size).toBe(followed.length);
+    const live = connects.find((c) => !c.refused && c.dps.includes('P7.value'));
+    live?.feed.next({ dp: ['P7.value'], value: [1] });
+    expect(seen).toEqual(['P7.value']);
+  });
+
+  it('does not cut a lot that fails once it has answered (channel dropped): it ends with onError', () => {
+    const { api, connects } = fakeApi();
+    const errors: number[] = [];
+    const missing: string[] = [];
+    connectChecked(api, names(4), true, { onError: (dps) => errors.push(dps.length), onMissing: (dps) => missing.push(...dps) }).subscribe();
+    connects[0].feed.next({ dp: ['P0.value'], value: [1] });
+    connects[0].feed.error(new Error('connection lost'));
+    expect(errors).toEqual([4]);
+    expect(missing).toEqual([]);
+    expect(connects).toHaveLength(1);
+  });
+
+  it('without an answer, a failure ends its lot without being cut', () => {
+    const { api, connects } = refusingApi(['P1.value']);
+    const errors: number[] = [];
+    connectChecked(api, names(4), false, { onError: (dps) => errors.push(dps.length) }).subscribe();
+    expect(errors).toEqual([4]);
+    expect(connects).toHaveLength(1);
+  });
+
+  it('a dpConnect that cannot be opened (backend not connected) ends with onError, nothing cut', () => {
+    const { api, connects } = fakeApi({ throwFor: () => true });
+    const errors: number[] = [];
+    connectChecked(api, names(4), true, { onError: (dps) => errors.push(dps.length) }).subscribe();
+    expect(errors).toEqual([4]);
+    expect(connects).toHaveLength(0);
+  });
+});
+
+describe('GroupedFollow (winccoa-wui-pages#109)', () => {
+  it('opens one dpConnect per group and keeps a group whose datapoints did not change', () => {
+    const { api, connects } = fakeApi();
+    const seen: string[] = [];
+    const follow = new GroupedFollow(api, (e) => seen.push(e.dp[0]));
+    expect(follow.sync(new Map([['m1', ['A.x', 'A.y']], ['m2', ['B.x']]]))).toEqual(['m1', 'm2']);
+    expect(connects.map((c) => c.dps)).toEqual([['A.x', 'A.y'], ['B.x']]);
+    expect(connects.every((c) => c.answer)).toBe(true);
+    // Same datapoints in another order: kept, nothing sent again; m2 changed: closed and opened anew.
+    expect(follow.sync(new Map([['m1', ['A.y', 'A.x', 'A.y']], ['m2', ['B.z']]]))).toEqual(['m2']);
+    expect(connects).toHaveLength(3);
+    expect(connects[0].closed).toBe(false);
+    expect(connects[1].closed).toBe(true);
+    connects[2].feed.next({ dp: ['B.z'], value: [1] });
+    expect(seen).toEqual(['B.z']);
+    expect(follow.size).toBe(2);
+  });
+
+  it('closes the groups gone or left empty, and stop closes them all', () => {
+    const { api, connects } = fakeApi();
+    const follow = new GroupedFollow(api, () => undefined);
+    follow.sync(new Map([['m1', ['A.x']], ['m2', ['B.x']], ['m3', ['C.x']]]));
+    follow.sync(new Map([['m1', ['A.x']], ['m2', []]]));
+    expect(connects.map((c) => c.closed)).toEqual([false, true, true]);
+    expect(follow.size).toBe(1);
+    follow.stop();
+    expect(connects.every((c) => c.closed)).toBe(true);
+    expect(follow.size).toBe(0);
+  });
+
+  it('reports the missing datapoints of a group and follows the rest of it', () => {
+    const { api, connects } = refusingApi(['A.gone']);
+    const missing: string[] = [];
+    const follow = new GroupedFollow(api, () => undefined, { onMissing: (dps) => missing.push(...dps) });
+    follow.sync(new Map([['m1', ['A.x', 'A.gone', 'A.y']]]));
+    expect(missing).toEqual(['A.gone']);
+    expect(connects.filter((c) => !c.refused).flatMap((c) => c.dps).sort()).toEqual(['A.x', 'A.y']);
+  });
+});
+
+describe('GroupedFollow called back during a sync', () => {
+  it('does not open a group twice when a missing datapoint makes its owner sync again at once', () => {
+    const { api, connects } = refusingApi(['A.gone']);
+    const groups = new Map([['m1', ['A.x', 'A.gone']]]);
+    let follow: GroupedFollow | null = null;
+    follow = new GroupedFollow(api, () => undefined, { onMissing: () => follow?.sync(groups) });
+    follow.sync(groups);
+    const live = connects.filter((c) => !c.refused);
+    expect(live.map((c) => c.dps)).toEqual([['A.x']]);
+    expect(follow.size).toBe(1);
+    follow.stop();
+    expect(live.every((c) => c.closed)).toBe(true);
   });
 });

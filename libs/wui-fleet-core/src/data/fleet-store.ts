@@ -45,6 +45,7 @@ import { DEMO_ATELIER } from './demo-layout.js';
 import { guardedWritesBase, routedWriteUrl } from './write-routing.js';
 import { parseModuleSettings, type FleetModuleSettings } from '../opening-view.js';
 import { declaredStateDpe } from '../state-eval.js';
+import { persistedAtelier } from '../persisted.js';
 
 const CONFIG_TYPE = 'MachineFleet3D_Config';
 const DP_PREFIX = 'MachineFleet3D_';
@@ -156,29 +157,40 @@ export class FleetStore {
   }
 
   async listAteliers(): Promise<Atelier[]> {
+    const names = await this.atelierDps();
+    if (!names) return this.mem();
+    const out: Atelier[] = [];
+    for (const dp of names) {
+      const atelier = await this.readAtelier(dp);
+      if (atelier) out.push(atelier);
+    }
+    return out;
+  }
+
+  /**
+   * One atelier, its document read alone (winccoa-wui-pages#109): opening an atelier no longer reads every atelier's
+   * document, ~200 kB each over the WebSocket. Undefined when it does not exist.
+   */
+  async getAtelier(id: string): Promise<Atelier | undefined> {
+    const names = await this.atelierDps();
+    if (!names) return this.mem().find((a) => a.id === id);
+    const dp = names.find((name) => this.idFromDp(name) === id);
+    return dp ? this.readAtelier(dp) : undefined;
+  }
+
+  /** The ateliers' datapoints (names only), or undefined without a backend (then offline). */
+  private async atelierDps(): Promise<string[] | undefined> {
     await this.ensureConfigType();
-    const api = this.api;
     const dpe = this.dpe;
-    if (this.offline || !api || !dpe) return this.mem();
+    if (this.offline || !this.api || !dpe) return undefined;
     try {
       // `listDatapoints(type)` → backend command `etm.model.type.listDps`,
       // the reliable way to enumerate DPs of a type (unlike dpNames wildcards).
-      const names = await firstValueFrom(dpe.listDatapoints(CONFIG_TYPE));
-      const out: Atelier[] = [];
-      for (const dp of names) {
-        const atelier = await this.readAtelier(dp);
-        if (atelier) out.push(atelier);
-      }
-      return out;
+      return await firstValueFrom(dpe.listDatapoints(CONFIG_TYPE));
     } catch {
       this.offline = true;
-      return this.mem();
+      return undefined;
     }
-  }
-
-  async getAtelier(id: string): Promise<Atelier | undefined> {
-    const list = await this.listAteliers();
-    return list.find((a) => a.id === id);
   }
 
   async createAtelier(name: string, seed?: Atelier, id?: string): Promise<Atelier> {
@@ -206,7 +218,8 @@ export class FleetStore {
     const dp = DP_PREFIX + atelier.id;
     // Configuration is saved through the REST API like the other parameters.
     await this.send(DP_SET_URL, jsonPost({ dpeName: `${dp}.name`, value: atelier.name }));
-    await this.send(DP_SET_URL, jsonPost({ dpeName: `${dp}.json`, value: JSON.stringify(atelier) }));
+    // Its configuration only, not the values the views received live (winccoa-wui-pages#109).
+    await this.send(DP_SET_URL, jsonPost({ dpeName: `${dp}.json`, value: JSON.stringify(persistedAtelier(atelier)) }));
   }
 
   /**
