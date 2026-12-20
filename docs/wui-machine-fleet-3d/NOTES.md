@@ -92,7 +92,47 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   (`kind` = `glb | billboard`, identical model). The scene-controller has a single resolver
   (`setResourceResolver`); GLB → `GLTFLoader.parse(ArrayBuffer)` (never `.load()` on a
   `data:`), billboard → `applyBillboardTexture` (SVG **and** raster). **Fallback**: if a
-  `dp:` no longer resolves, the object is replaced by a 3D cabinet (`swapToFallback`).
+  `dp:` no longer resolves, the object is replaced by a 3D cabinet (`swapToFallback`) — for its own model
+  (`type` 'glb'); a family model (`familyGlbUrl`) that does not resolve leaves the procedural model (0.11.0).
+- **Shared GLB models** (`scene/model-cache.ts`, `scene/model-instance.ts`, 0.11.0): a model is resolved
+  and parsed **once per view**, keyed by its reference (`glbUrl` / `familyGlbUrl`); each machine shows a
+  clone sharing its geometries, materials and textures (marked `userData.mfShared`, skipped by
+  `disposeObject`, freed by the cache when no machine refers to the model any more). Blender conventions:
+  material `mf-accent` repainted with `MachineDef.color` (copied per machine), empty `mf-led` gets the
+  state light (colour of the state, disconnected included), animation `mf-run` (else the first) plays while
+  the state is producing. How to make such a model: [BLENDER-MODELS.md](BLENDER-MODELS.md). Models are never
+  part of the npm package: `dp:` resource or URL served by the web server.
+- **Rendering on demand** (`scene-controller.ts` `tick`, 0.11.0): a frame is drawn only when the camera's
+  pose / projection / canvas size changed (compared at each animation frame — orbit, glides, 2D), when a
+  pointer, wheel or key event reaches the view's host (orbit, bubbles, pins), when the API is called
+  (`invalidate()`: live values, filters, edit, states…), or at most 60 times a second while a GLB machine
+  plays `mf-run`. An idle view draws nothing. A change that a frame would not show otherwise must call
+  `invalidate()` (`invalidate(true)` when it moves something that casts a shadow).
+- **Shadows** (0.11.0): `shadowMap.autoUpdate = false`; the sun's shadow camera is framed on the building
+  and the machines (bounding circle + margin, `fitShadow`), map 2048²; the map is drawn again when the
+  scene changed, when the building fade changed (camera moved), and every second animation frame.
+  Lighting: image-based (`RoomEnvironment` prefiltered once) + hemisphere + sun, exposure 1.0; the former
+  ambient, rim and fill lights are gone.
+- **Building** (`scene/building-builder.ts`, `scene/building-fade.ts`, 0.11.0): opaque ribbed cladding
+  (walls, gables, roof); a shader rule fades, in a gradient, what stands between the camera and the orbit
+  target — in front of the vertical plane through the target — and the walls seen face-on: full at the
+  bottom (0.9 m, from the floor when the camera comes down), gone 2.9 m higher; columns and trusses follow
+  the same rule (ordered dither, opaque, with a depth material so the faded parts cast no shadow), the
+  cladding blends. The roof fades in front of the target and as a whole once the camera is above the eaves.
+  The whole building is merged into one mesh per material (`scene/merge-by-material.ts`). Roof slopes fixed:
+  a panel is turned about X only (−π/2 ± pitch) — the former `YXZ` order with a Z rotation spun it flat —
+  and the rafters no longer form an inverted V (shed and monoslope).
+- **Blender building kit** (`scene/building-kit.ts`, `scene/building-frame.ts`, 0.11.0, optional): when the web
+  server serves `frame.glb`, `clad-normal.png` and `clad-ao.png` under `BUILDING_KIT_BASE`
+  (`/data/dashboard-wc/machine-fleet-3d/building`), a **shed-roof** building takes the kit's steel frame — posts,
+  plates, lattice trusses, purlins, gutters as five `InstancedMesh`es, stretched to the building (posts to the
+  eaves, trusses along the rafters) — instead of the procedural columns and trusses, and its cladding takes the
+  baked relief and occlusion (1 m tile) instead of the canvas texture. The posts and plates go with the building,
+  the rest with the roof (hidden and faded with it). The kit is loaded once per view (`setBuildingKit`), its
+  geometries and textures shared (`userData.mfShared`); missing files leave the procedural building. The fade
+  takes `instanceMatrix` into the world position (`USE_INSTANCING`), so instances fade where they stand. Mesh
+  names arrive without Blender's dot (`mf-post.001` → `mf-post001`): `partName` drops the suffix. Files and how to
+  make them: [BLENDER-MODELS.md § 7](BLENDER-MODELS.md#7-building-kit-optional).
 - **Unified display**: single source of truth `MachineDef.display?: DisplayEntry[]`
   (`{ref, inBubble, inPopup}`, order = index). `ref` ∈ `state | stopCause | workOrder |
   operation | param:<key> | kpi:<id>`. `resolveDisplaySlots(m)` builds the ordered
@@ -301,6 +341,9 @@ of the machine), stacked vertically, with a leader from the dot to the inner edg
   machine list beside the view no longer flashes it black on a slow GPU.
 - The demo atelier (`DEMO_ATELIER`, wui-fleet-core) has a light floor (`concrete-white`): its
   machines and their state colours stand out when it is shown or filmed.
+  Its machines name Blender models of their family (`familyGlbUrl` = `dp:MachineFleet3D_Glb_demo_<model>`,
+  0.11.0): the site mock of `wui dev` has these nine resources (files in `blender/models/demo/`), a project
+  shows them once it has them ([BLENDER-MODELS.md](BLENDER-MODELS.md) § 8).
 - Showcase film (`wuiPage.showcase`, wui-toolkit ≥ 0.25): the machine list (sorted alert →
   stopped → …, so the first rows are the machines to look at), a zoom on the first two, back to the
   overview. Its camera steps are `"slow": 8`: without a GPU (SwiftShader) this scene draws about

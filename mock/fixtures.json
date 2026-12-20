@@ -1,4 +1,37 @@
 {
-  "values": {},
-  "simulate": {}
+  // The machine models of Machine Fleet's demonstration atelier (`familyGlbUrl` of DEMO_ATELIER,
+  // wui-fleet-core demo-layout.ts), as a project has them once it has imported them: resources
+  // of the graphics catalogue (MachineFleet3D_Glb). `.data` holds the GLB made in Blender
+  // (docs/wui-machine-fleet-3d/blender/models/demo/), served by `wui dev` from the repo — the page
+  // reads it as it reads an imported model, and no package carries it.
+  "values": {
+    "MachineFleet3D_Glb_demo_four-600.name": "Four 600 T (démo)",
+    "MachineFleet3D_Glb_demo_four-600.data": "/docs/wui-machine-fleet-3d/blender/models/demo/four-600.glb",
+    "MachineFleet3D_Glb_demo_four-300.name": "Four 300 T (démo)",
+    "MachineFleet3D_Glb_demo_four-300.data": "/docs/wui-machine-fleet-3d/blender/models/demo/four-300.glb",
+    "MachineFleet3D_Glb_demo_robot.name": "Robot de soudage (démo)",
+    "MachineFleet3D_Glb_demo_robot.data": "/docs/wui-machine-fleet-3d/blender/models/demo/robot.glb",
+    "MachineFleet3D_Glb_demo_positionneur.name": "Positionneur (démo)",
+    "MachineFleet3D_Glb_demo_positionneur.data": "/docs/wui-machine-fleet-3d/blender/models/demo/positionneur.glb",
+    "MachineFleet3D_Glb_demo_tour-l.name": "Tour CN L (démo)",
+    "MachineFleet3D_Glb_demo_tour-l.data": "/docs/wui-machine-fleet-3d/blender/models/demo/tour-l.glb",
+    "MachineFleet3D_Glb_demo_fraiseuse.name": "Fraiseuse (démo)",
+    "MachineFleet3D_Glb_demo_fraiseuse.data": "/docs/wui-machine-fleet-3d/blender/models/demo/fraiseuse.glb",
+    "MachineFleet3D_Glb_demo_scie.name": "Scie à ruban (démo)",
+    "MachineFleet3D_Glb_demo_scie.data": "/docs/wui-machine-fleet-3d/blender/models/demo/scie.glb",
+    "MachineFleet3D_Glb_demo_brocheuse.name": "Brocheuse (démo)",
+    "MachineFleet3D_Glb_demo_brocheuse.data": "/docs/wui-machine-fleet-3d/blender/models/demo/brocheuse.glb",
+    "MachineFleet3D_Glb_demo_ressuage.name": "Table de ressuage (démo)",
+    "MachineFleet3D_Glb_demo_ressuage.data": "/docs/wui-machine-fleet-3d/blender/models/demo/ressuage.glb"
+  },
+  "simulate": {},
+  "types": {
+    "MachineFleet3D_Glb": {
+      "dps": [
+        "MachineFleet3D_Glb_demo_four-600", "MachineFleet3D_Glb_demo_four-300", "MachineFleet3D_Glb_demo_robot",
+        "MachineFleet3D_Glb_demo_positionneur", "MachineFleet3D_Glb_demo_tour-l", "MachineFleet3D_Glb_demo_fraiseuse",
+        "MachineFleet3D_Glb_demo_scie", "MachineFleet3D_Glb_demo_brocheuse", "MachineFleet3D_Glb_demo_ressuage"
+      ]
+    }
+  }
 }

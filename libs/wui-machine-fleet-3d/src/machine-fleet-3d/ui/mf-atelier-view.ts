@@ -64,6 +64,7 @@ import {
 } from '../i18n.js';
 import { AtelierEditLock, remoteChange, stamped, type LockHolder } from '../data/atelier-lock.js';
 import { uniqueName } from '../symbol-names.js';
+import { BUILDING_KIT_BASE } from '../scene/building-kit.js';
 import { SceneController } from '../scene/scene-controller.js';
 import type { OtherSymbol, SymbolImport } from './mf-symbol-wizard.js';
 import { applyImport } from '../symbol-import.js';
@@ -500,6 +501,8 @@ export class MfAtelierView extends LitElement {
     );
     const store = this.store;
     if (store) this.scene.setResourceResolver((ref) => store.readResourceDataUrl(ref));
+    // The Blender building kit, when the web server serves it (else the procedural building).
+    this.scene.setBuildingKit(BUILDING_KIT_BASE);
     this.scene.setOnMachineMove((id, x, z) => this.onMachineMove(id, x, z));
     this.scene.setOnMarkerMove((id, x, z) => this.onMarkerMove(id, x, z));
     this.scene.setOnMarkerPick((id, sx, sy) => this.openPinEdit(id, sx, sy));

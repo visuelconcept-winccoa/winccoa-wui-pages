@@ -8,10 +8,15 @@
  *
  * Ported from the prototype's scene setup, `updateAccentLights`, `addMachine`
  * and `tick`, scoped to a single instance (no module-level globals).
+ *
+ * Rendering on demand: a frame is drawn only when something changed — the camera (orbit, glide,
+ * 2D), the canvas size, a pointer or the wheel over the view, a call of this API (live data,
+ * filters, edit…) — and at most ANIM_FPS times a second while a GLB machine plays its run
+ * animation. An idle view draws nothing. The sun's shadow map is framed on the building and its
+ * machines, and drawn again only when the scene or the building fade changed.
  */
 import {
   ACESFilmicToneMapping,
-  AmbientLight,
   Box3,
   Color,
   DirectionalLight,
@@ -22,6 +27,7 @@ import {
   MeshStandardMaterial,
   type Object3D,
   PCFSoftShadowMap,
+  PMREMGenerator,
   Plane,
   OrthographicCamera,
   PerspectiveCamera,
@@ -30,14 +36,20 @@ import {
   Raycaster,
   SRGBColorSpace,
   Scene,
+  type Texture,
   Vector2,
   Vector3,
   WebGLRenderer
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
+  BUILTIN_STATES,
   DEFAULT_BUILDING,
+  DEFAULT_STATE_COLOR_MAP,
+  UNKNOWN_STATE_COLOR,
+  isDisconnected,
   type AccentConfig,
   type BuildingConfig,
   type Kpi,
@@ -49,7 +61,11 @@ import {
   type StateDef
 } from '../types.js';
 import { BuildingBuilder } from './building-builder.js';
+import { BuildingFade } from './building-fade.js';
+import { type BuildingKit, disposeBuildingKit, loadBuildingKit } from './building-kit.js';
 import { disposeObject } from './dispose.js';
+import { ModelCache, type LoadedModel } from './model-cache.js';
+import { ModelInstance } from './model-instance.js';
 import { LabelManager, type BubblePatch } from './label-manager.js';
 import type { PersonalBubble } from '@visuelconcept-winccoa/wui-fleet-core/bubble-prefs.js';
 import { MarkerPins } from './marker-pins.js';
@@ -74,6 +90,15 @@ const HOVER_MARGIN_PX = 16;
 /** If the longest GLB dimension exceeds this (metres), assume mm → scale by 0.001. */
 const MM_TO_M_THRESHOLD = 100;
 const MM_TO_M_SCALE = 0.001;
+/** Frame rate of the machines' run animations (a view with nothing moving draws nothing). */
+const ANIM_FPS = 60;
+/** While animating, the shadow map follows every SHADOW_EVERY animation frame (30 a second). */
+const SHADOW_EVERY = 2;
+/** Sun direction (from the scene to the sun) and its shadow map. */
+const SUN_DIR = new Vector3(120, 220, 80).normalize();
+const SHADOW_MAP_SIZE = 2048;
+/** Margin (m) around the building and machines inside the shadow frustum. */
+const SHADOW_MARGIN = 6;
 
 export class SceneController {
   private readonly scene = new Scene();
@@ -85,8 +110,24 @@ export class SceneController {
   private readonly orbit: OrbitController;
   private readonly labels: LabelManager;
   private readonly materials = new MachineMaterials();
-  private readonly builder = new BuildingBuilder();
+  private readonly fade = new BuildingFade();
+  private readonly builder = new BuildingBuilder(this.fade);
   private readonly gltfLoader = new GLTFLoader();
+  private readonly models = new ModelCache(this.gltfLoader);
+  /** GLB machines' instances (LED, recolour, run animation), by machine id. */
+  private readonly instances = new Map<string, ModelInstance>();
+  private sun: DirectionalLight | null = null;
+  private envMap: Texture | null = null;
+  /** States of the atelier: the LED colour and whether a GLB machine plays its run animation. */
+  private stateDefs: StateDef[] = BUILTIN_STATES;
+  private stateColors: Record<StateColorKey, string> = DEFAULT_STATE_COLOR_MAP;
+  /** On-demand rendering: a frame is due, the shadow map is due, the last animation frame, the last camera pose. */
+  private dirty = true;
+  private shadowsDirty = true;
+  private lastAnim = 0;
+  private animFrames = 0;
+  private poseSignature = '';
+  private readonly target = new Vector3();
   private readonly accentPool: PointLight[] = [];
   private readonly raycaster = new Raycaster();
   private readonly pointer = new Vector2();
@@ -101,6 +142,9 @@ export class SceneController {
   /** Machines left out by the filter bar (kept across setMachines). */
   private filteredOut: ReadonlySet<string> = new Set();
   private cfg: BuildingConfig = { ...DEFAULT_BUILDING };
+  /** The Blender building kit's address (setBuildingKit), and whether the view is gone (a late kit is then freed). */
+  private kitBase: string | null = null;
+  private disposed = false;
   private resourceResolver: ((ref: string) => Promise<string | undefined>) | null = null;
   private onMachineMove: ((id: string, x: number, z: number) => void) | null = null;
   private onMarkerAdd: ((x: number, z: number) => void) | null = null;
@@ -141,9 +185,11 @@ export class SceneController {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFSoftShadowMap;
+    // Drawn again only when needed (shadowsDirty), not at every frame.
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1;
 
     this.addLights();
     this.scene.add(this.machinesGroup);
@@ -154,20 +200,36 @@ export class SceneController {
     // The wheel over a bubble, a dot or a pin zooms too.
     this.orbit.addWheelSurface(overlay);
     this.labels = new LabelManager(overlay, onSelect);
+    this.labels.onRedraw = this.invalidateView;
     this.pins = new MarkerPins(overlay, { camera: () => this.activeCamera(), canvas: () => this.canvas });
 
     canvas.addEventListener('pointerdown', this.onCanvasDown);
     canvas.addEventListener('click', this.onCanvasClick);
     // Capture phase so a machine drag in edit mode pre-empts the orbit camera.
     canvas.addEventListener('pointerdown', this.onEditDown, { capture: true });
+    // Anything the pointer, the wheel or the keyboard does over the view may change what it shows
+    // (orbit, bubble dragged or hovered, pins…): draw the next frame.
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown'] as const) {
+      host.addEventListener(type, this.invalidateView, { passive: true });
+    }
 
     this.resize();
   }
+
+  /** A frame is due (`shadows`: the scene changed, the shadow map too). */
+  invalidate(shadows = false): void {
+    this.dirty = true;
+    if (shadows) this.shadowsDirty = true;
+  }
+
+  private readonly invalidateView = (): void => this.invalidate();
 
   // --- public API ----------------------------------------------------------
 
   setBuilding(cfg: BuildingConfig): void {
     this.cfg = { ...cfg };
+    // A rebuild (the building kit arriving, say) keeps the roof shown or hidden as it was.
+    const roofVisible = this.roofGroup?.visible ?? true;
     if (this.buildingGroup) {
       this.scene.remove(this.buildingGroup);
       disposeObject(this.buildingGroup);
@@ -175,6 +237,7 @@ export class SceneController {
     const result = this.builder.build(this.cfg);
     this.buildingGroup = result.group;
     this.roofGroup = result.roofGroup;
+    this.roofGroup.visible = roofVisible;
     this.scene.add(this.buildingGroup);
     // Feed the building footprint to the label layout so bubbles are kept
     // outside the building's projected silhouette (centred at the origin).
@@ -185,11 +248,44 @@ export class SceneController {
       z2: this.cfg.width / 2,
       height: this.cfg.height
     });
+    this.fitShadow();
+    this.invalidate(true);
+  }
+
+  /**
+   * Where the web server serves the Blender building kit (`building-kit.ts`; null: none). Loaded
+   * once; a shed-roof building is then built again with the kit's frame and cladding. Missing
+   * files leave the procedural building.
+   */
+  setBuildingKit(base: string | null): void {
+    if (base === this.kitBase) return;
+    this.kitBase = base;
+    if (!base) {
+      this.useKit(null);
+      return;
+    }
+    void loadBuildingKit(base, this.gltfLoader).then((kit) => {
+      if (this.disposed || this.kitBase !== base) {
+        if (kit) disposeBuildingKit(kit);
+        return;
+      }
+      this.useKit(kit);
+    });
+  }
+
+  private useKit(kit: BuildingKit | null): void {
+    const old = this.builder.kit;
+    if (old === kit) return;
+    this.builder.kit = kit;
+    if (this.buildingGroup && this.cfg.roofType === 'shed') this.setBuilding(this.cfg);
+    // After the rebuild: the former building no longer uses the former kit.
+    if (old) disposeBuildingKit(old);
   }
 
   /** The atelier's placement markers, drawn as location pins (shown in edit mode). */
   setMarkers(markers: readonly PlacementMarker[]): void {
     this.pins.setMarkers(markers);
+    this.invalidate();
   }
 
   /** Callback invoked when a click on the floor, markers shown and away from any machine, asks for a new marker (#379). */
@@ -206,6 +302,7 @@ export class SceneController {
   /** The viewer's own bubbles (winccoa-fra-msp-stma#400), shown outside edit mode; `editable`: they may move them. */
   setPersonalBubbles(bubbles: Readonly<Record<string, PersonalBubble>>, editable: boolean): void {
     this.labels.setPersonalBubbles(bubbles, editable);
+    this.invalidate();
   }
 
   /**
@@ -224,6 +321,7 @@ export class SceneController {
       this.canvas.removeEventListener('pointerleave', this.onHoverLeave);
       this.labels.setHovered(null);
     }
+    this.invalidate();
   }
 
   /** Callback invoked when a pin is clicked (not dragged), markers shown, to rename / delete it. */
@@ -233,24 +331,33 @@ export class SceneController {
 
   setMachines(defs: MachineDef[]): void {
     this.scene.remove(this.machinesGroup);
+    for (const instance of this.instances.values()) instance.dispose();
+    this.instances.clear();
     disposeObject(this.machinesGroup);
     this.machinesGroup = new Group();
     this.scene.add(this.machinesGroup);
     this.machines = defs.map((def) => this.createMachine(def));
+    // The models no machine shows any longer are freed.
+    this.models.keepOnly(new Set(defs.flatMap((d) => [d.glbUrl, d.familyGlbUrl].filter((r): r is string => Boolean(r)))));
     this.labels.setMachines(this.machines);
     this.setFilteredOut(this.filteredOut);
+    this.fitShadow();
+    this.invalidate(true);
   }
 
   setRoofVisible(visible: boolean): void {
     if (this.roofGroup) this.roofGroup.visible = visible;
+    this.invalidate(true);
   }
 
   setLabelsEnabled(on: boolean): void {
     this.labels.setEnabled(on);
+    this.invalidate();
   }
 
   setAlertOnly(on: boolean): void {
     this.labels.setAlertOnly(on);
+    this.invalidate();
   }
 
   /** Hide the machines left out by the filter bar (mesh, bubble, picking); the others show again. */
@@ -258,15 +365,22 @@ export class SceneController {
     this.filteredOut = ids;
     for (const m of this.machines) m.mesh.visible = !m.hidden && !ids.has(m.id);
     this.labels.setFilteredOut(ids);
+    this.invalidate(true);
   }
 
-  /** Set the atelier's states for the labels (state label, producing states). */
+  /** Set the atelier's states for the labels (state label, producing states) and the GLB machines (LED, animation). */
   setStateDefs(defs: StateDef[]): void {
+    this.stateDefs = defs;
     this.labels.setStateDefs(defs);
+    for (const m of this.machines) this.showState(m);
+    this.invalidate();
   }
 
   setStateColors(colors: Record<StateColorKey, string>): void {
+    this.stateColors = colors;
     this.labels.setStateColors(colors);
+    for (const m of this.machines) this.showState(m);
+    this.invalidate();
   }
 
   /** Switch the scene camera type: '3d' = perspective, '2d' = orthographic. */
@@ -274,6 +388,7 @@ export class SceneController {
     this.cameraMode = mode;
     // 2D is a plan: zoom and pan only, the angle stays straight down (#57).
     this.orbit.setPlanLock(mode === '2d');
+    this.invalidate();
   }
 
   /** Notified when the user rotates the camera (left-drag or nav arrows). */
@@ -370,6 +485,7 @@ export class SceneController {
     this.editMode = on;
     this.canvas.style.cursor = on ? 'move' : '';
     this.labels.setEditMode(on);
+    this.invalidate();
   }
 
   /**
@@ -378,6 +494,7 @@ export class SceneController {
    */
   setMarkersVisible(on: boolean): void {
     this.pins.setVisible(on);
+    this.invalidate();
   }
 
   /** Callback invoked when a machine is dropped at a new (x, z) in edit mode. */
@@ -434,12 +551,17 @@ export class SceneController {
     if ('aliRiskLabel' in patch) m.aliRiskLabel = patch.aliRiskLabel;
     if ('aliRiskColor' in patch) m.aliRiskColor = patch.aliRiskColor;
     if ('toPlace' in patch) m.toPlace = patch.toPlace;
+    if (patch.state !== undefined || patch.connected !== undefined) this.showState(m);
+    // A tilted cradle casts another shadow; the rest only changes the bubble.
+    this.invalidate(patch.tiltAngle !== undefined);
   }
 
   start(): void {
     if (this.running) return;
     this.running = true;
-    this.tick();
+    this.invalidate(true);
+    this.lastAnim = performance.now();
+    this.tick(this.lastAnim);
   }
 
   stop(): void {
@@ -456,12 +578,18 @@ export class SceneController {
     this.camera.updateProjectionMatrix();
     // setSize clears the canvas: draw again now, not at the next frame — a panel opening
     // beside the view must not flash it black (a slow GPU takes a while to the next frame).
-    if (this.running) this.renderer.render(this.scene, this.activeCamera());
+    if (this.running) this.renderFrame(0);
   }
 
   dispose(): void {
+    this.disposed = true;
     this.endPress();
     this.stop();
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown'] as const) {
+      this.host.removeEventListener(type, this.invalidateView);
+    }
+    for (const instance of this.instances.values()) instance.dispose();
+    this.instances.clear();
     this.canvas.removeEventListener('pointerdown', this.onCanvasDown);
     this.canvas.removeEventListener('click', this.onCanvasClick);
     this.canvas.removeEventListener('pointerdown', this.onEditDown, { capture: true });
@@ -473,7 +601,11 @@ export class SceneController {
     this.labels.dispose();
     this.pins.dispose();
     if (this.buildingGroup) disposeObject(this.buildingGroup);
+    if (this.builder.kit) disposeBuildingKit(this.builder.kit);
+    this.builder.kit = null;
     disposeObject(this.machinesGroup);
+    this.models.dispose();
+    this.envMap?.dispose();
     this.materials.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
@@ -488,31 +620,21 @@ export class SceneController {
   }
 
   private addLights(): void {
-    this.scene.add(new AmbientLight(0xFF_FF_FF, 0.68));
-    this.scene.add(new HemisphereLight(0x9A_B0_CC, 0x47_50_5E, 0.6));
+    // Image-based light (a neutral room, prefiltered once): metal and paint of the PBR models
+    // (Blender GLBs) read right; it replaces the former ambient, rim and fill lights.
+    const pmrem = new PMREMGenerator(this.renderer);
+    this.envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    this.scene.environment = this.envMap;
+    this.scene.add(new HemisphereLight(0x9A_B0_CC, 0x47_50_5E, 0.35));
 
-    const sun = new DirectionalLight(0xFF_F4_DC, 1.3);
-    sun.position.set(120, 220, 80);
+    const sun = new DirectionalLight(0xFF_F4_DC, 1.6);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    Object.assign(sun.shadow.camera, {
-      left: -180,
-      right: 180,
-      top: 180,
-      bottom: -180,
-      near: 10,
-      far: 500
-    });
-    sun.shadow.bias = -0.0005;
-    this.scene.add(sun);
-
-    const rim = new DirectionalLight(0xAD_C8_E8, 0.3);
-    rim.position.set(-100, 130, -90);
-    this.scene.add(rim);
-
-    const fill = new DirectionalLight(0x4A_60_80, 0.15);
-    fill.position.set(-40, 40, 120);
-    this.scene.add(fill);
+    sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+    sun.shadow.bias = -0.0004;
+    this.scene.add(sun, sun.target);
+    this.sun = sun;
+    this.fitShadow();
 
     for (let i = 0; i < ACCENT_POOL_SIZE; i++) {
       const pl = new PointLight(0xFF_FF_FF, 0, 20, 2);
@@ -520,6 +642,28 @@ export class SceneController {
       this.scene.add(pl);
       this.accentPool.push(pl);
     }
+  }
+
+  /**
+   * Frame the sun's shadow on what casts and receives it: the building and the machines (some
+   * stand outside), plus a margin — rather than a fixed 360 m square, so the map's texels land
+   * where the shadows are.
+   */
+  private fitShadow(): void {
+    if (!this.sun) return;
+    let half = Math.max(this.cfg.length, this.cfg.width) / 2;
+    for (const m of this.machines) {
+      half = Math.max(half, Math.abs(m.x) + m.w / 2, Math.abs(m.z) + m.d / 2);
+    }
+    half += SHADOW_MARGIN;
+    // Seen from the sun, the square turns: its bounding circle (and the roof's height) always fits.
+    const extent = half * Math.SQRT2 + this.cfg.height / 2;
+    const reach = Math.max(this.cfg.height + 10, extent) * 2;
+    this.sun.target.position.set(0, 0, 0);
+    this.sun.position.copy(SUN_DIR).multiplyScalar(reach);
+    Object.assign(this.sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, near: 1, far: reach * 2 });
+    this.sun.shadow.camera.updateProjectionMatrix();
+    this.shadowsDirty = true;
   }
 
   private createMachine(def: MachineDef): Machine {
@@ -547,9 +691,10 @@ export class SceneController {
       suppressLabel: def.hidden ?? false,
       accentConfig: this.accentConfigFor(def)
     };
-    if (def.type === 'glb' && def.glbUrl) this.loadGlb(machine, def.glbUrl);
-    // No model of its own: the model of its family, when there is one (familyGlbUrl).
-    else if (def.type !== 'billboard' && def.familyGlbUrl) this.loadGlb(machine, def.familyGlbUrl);
+    if (def.type === 'glb' && def.glbUrl) this.loadGlb(machine, def.glbUrl, true);
+    // No model of its own: the model of its family, when there is one (familyGlbUrl) — when the
+    // project has not imported it, the machine keeps its procedural model.
+    else if (def.type !== 'billboard' && def.familyGlbUrl) this.loadGlb(machine, def.familyGlbUrl, false);
     if (def.type === 'billboard' && def.billboardUrl) this.loadBillboard(machine, def.billboardUrl);
     return machine;
   }
@@ -559,25 +704,35 @@ export class SceneController {
     return ref.startsWith('data:') || ref.startsWith('http') || ref.startsWith('/');
   }
 
-  /** Resolve the reference if needed, then load the GLB/glTF model. */
-  private loadGlb(machine: Machine, ref: string): void {
-    if (this.isDirectUrl(ref)) {
-      this.loadGlbFromUrl(machine, ref);
-    } else if (this.resourceResolver) {
-      void this.resourceResolver(ref).then((url) => {
-        if (url) this.loadGlbFromUrl(machine, url);
-        else this.swapToFallback(machine); // resource deleted
-      });
-    }
+  /**
+   * Load the GLB/glTF model of reference `ref` — once per scene, shared by every machine that
+   * shows it (model-cache.ts) — and put this machine's instance of it in place. A missing
+   * resource turns the machine into a cabinet when the model was its own (`fallback`); a missing
+   * family model leaves the shape it already has.
+   */
+  private loadGlb(machine: Machine, ref: string, fallback: boolean): void {
+    const resolver = this.resourceResolver;
+    if (!this.isDirectUrl(ref) && !resolver) return;
+    const resolve = (): Promise<string | undefined> =>
+      this.isDirectUrl(ref) || !resolver ? Promise.resolve(ref) : resolver(ref);
+    void this.models.load(ref, resolve).then(
+      (model) => {
+        // The machines were rebuilt meanwhile: this one is no longer shown.
+        if (!this.machines.includes(machine)) return;
+        if (model) this.placeGlb(machine, model);
+        else if (fallback) this.swapToFallback(machine); // resource deleted
+      },
+      keepPlaceholderOnError
+    );
   }
 
   /** Resolve the reference if needed, then apply the billboard icon texture. */
   private loadBillboard(machine: Machine, ref: string): void {
     if (this.isDirectUrl(ref)) {
-      applyBillboardTexture(machine.mesh, ref);
+      applyBillboardTexture(machine.mesh, ref, this.invalidateView);
     } else if (this.resourceResolver) {
       void this.resourceResolver(ref).then((url) => {
-        if (url) applyBillboardTexture(machine.mesh, url);
+        if (url) applyBillboardTexture(machine.mesh, url, this.invalidateView);
         else this.swapToFallback(machine); // resource deleted
       });
     }
@@ -594,29 +749,17 @@ export class SceneController {
     fresh.userData['machineId'] = machine.id;
     this.machinesGroup.add(fresh);
     this.machinesGroup.remove(old);
+    this.instances.get(machine.id)?.dispose();
+    this.instances.delete(machine.id);
     disposeObject(old);
     machine.mesh = fresh;
-  }
-
-  /** Load a GLB/glTF model into the machine's host group. */
-  private loadGlbFromUrl(machine: Machine, url: string): void {
-    const onLoad = (gltf: { scene: Group }): void => this.placeGlb(machine, gltf.scene);
-    if (url.startsWith('data:')) {
-      // Decode the base64 payload and parse it directly — fetching a (possibly
-      // huge / odd-mime) data: URL through the loader is unreliable.
-      try {
-        const buffer = base64ToArrayBuffer(url.slice(url.indexOf(',') + 1));
-        this.gltfLoader.parse(buffer, '', onLoad, keepPlaceholderOnError);
-      } catch {
-        // Keep the placeholder shell on decode failure.
-      }
-    } else {
-      this.gltfLoader.load(url, onLoad, undefined, keepPlaceholderOnError);
-    }
+    this.invalidate(true);
   }
 
   // eslint-disable-next-line max-lines-per-function -- 1:1 port of the prototype's GLB normalisation
-  private placeGlb(machine: Machine, root: Group): void {
+  private placeGlb(machine: Machine, model: LoadedModel): void {
+    const instance = new ModelInstance(model, machine.color);
+    const root = instance.root;
     // Auto-scale mm → m when the model is modelled in millimetres.
     const size1 = new Box3().setFromObject(root).getSize(new Vector3());
     if (Math.max(size1.x, size1.y, size1.z) > MM_TO_M_THRESHOLD) {
@@ -656,10 +799,25 @@ export class SceneController {
 
     machine.mesh.clear();
     machine.mesh.add(root);
+    this.instances.get(machine.id)?.dispose();
+    this.instances.set(machine.id, instance);
+    this.showState(machine);
     const finalBox = new Box3().setFromObject(machine.mesh);
     machine.w = Math.max(1, finalBox.max.x - finalBox.min.x);
     machine.d = Math.max(1, finalBox.max.z - finalBox.min.z);
     machine.topY = finalBox.max.y + 0.5;
+    this.fitShadow();
+    this.invalidate(true);
+  }
+
+  /** A GLB machine shows its state: LED colour, run animation while producing. */
+  private showState(machine: Machine): void {
+    const instance = this.instances.get(machine.id);
+    if (!instance) return;
+    const offline = isDisconnected(machine);
+    const color = this.stateColors[offline ? 'disconnected' : machine.state] ?? UNKNOWN_STATE_COLOR;
+    const running = !offline && (this.stateDefs.find((s) => s.key === machine.state)?.running ?? machine.state === 'ok');
+    instance.setState(color, running);
   }
 
   private accentConfigFor(def: MachineDef): AccentConfig | undefined {
@@ -754,12 +912,62 @@ export class SceneController {
     this.orthoCamera.updateProjectionMatrix();
   }
 
-  private tick(): void {
+  /**
+   * The frame loop, on demand: draws only when a frame is due — the camera moved (orbit, glide),
+   * something asked for one (invalidate), or ANIM_FPS times a second while a machine animates.
+   */
+  private tick(now: number): void {
     if (!this.running) return;
-    this.raf = requestAnimationFrame(() => this.tick());
-    this.updateAccentLights();
+    this.raf = requestAnimationFrame((t) => this.tick(t));
     if (this.cameraMode === '2d') this.syncOrtho();
+    if (this.cameraMoved()) this.dirty = true;
+    let dt = 0;
+    if (this.animating()) {
+      if (now - this.lastAnim >= 1000 / ANIM_FPS - 2) {
+        dt = Math.min((now - this.lastAnim) / 1000, 0.1);
+        this.lastAnim = now;
+        this.dirty = true;
+        if (++this.animFrames % SHADOW_EVERY === 0) this.shadowsDirty = true;
+      }
+    } else {
+      this.lastAnim = now;
+    }
+    if (this.dirty) this.renderFrame(dt);
+  }
+
+  private animating(): boolean {
+    for (const instance of this.instances.values()) if (instance.animating) return true;
+    return false;
+  }
+
+  /** True when the camera's pose, projection or the canvas size changed since the last check. */
+  private cameraMoved(): boolean {
     const cam = this.activeCamera();
+    const { x, y, z } = cam.position;
+    const q = cam.quaternion;
+    const parts = [x, y, z, q.x, q.y, q.z, q.w, this.host.clientWidth, this.host.clientHeight, this.cameraMode === '2d' ? 1 : 0];
+    if (cam instanceof OrthographicCamera) parts.push(cam.left, cam.top);
+    const sig = parts.map((v) => v.toFixed(4)).join();
+    if (sig === this.poseSignature) return false;
+    this.poseSignature = sig;
+    return true;
+  }
+
+  /** Draw one frame: animations advanced by `dt` seconds, the building fade, lights, bubbles. */
+  private renderFrame(dt: number): void {
+    this.dirty = false;
+    for (const instance of this.instances.values()) instance.update(dt);
+    const cam = this.activeCamera();
+    const { target } = this.orbit.getPose();
+    this.target.set(target[0], target[1], target[2]);
+    if (this.fade.update(cam.position, this.target, this.cfg.length / 2, this.cfg.width / 2, this.cfg.height)) {
+      this.shadowsDirty = true; // what is faded casts no shadow
+    }
+    if (this.shadowsDirty) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowsDirty = false;
+    }
+    this.updateAccentLights();
     this.faceBillboards();
     this.labels.update(cam, this.host.clientWidth, this.host.clientHeight);
     this.pins.update(cam, this.host.clientWidth, this.host.clientHeight);
@@ -826,12 +1034,14 @@ export class SceneController {
     requestAnimationFrame(() => {
       this.hoverPending = false;
       this.labels.setHovered(this.machineNear(e));
+      this.invalidate();
     });
   };
 
   private readonly onHoverLeave = (e: PointerEvent): void => {
     // A finger lifted keeps the bubble its long press showed (#399).
     if (e.pointerType !== 'touch') this.labels.setHovered(null);
+    this.invalidate();
   };
 
   /**
@@ -903,6 +1113,7 @@ export class SceneController {
       m.x = this.dragPoint.x;
       m.z = this.dragPoint.z;
       this.dragMoved = true;
+      this.invalidate(true);
     }
   };
 
@@ -919,11 +1130,4 @@ export class SceneController {
 
 function keepPlaceholderOnError(): void {
   // GLB failed to load/parse — keep the placeholder shell.
-}
-
-function base64ToArrayBuffer(base64: string): ArrayBuffer {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.codePointAt(i) ?? 0;
-  return bytes.buffer;
 }

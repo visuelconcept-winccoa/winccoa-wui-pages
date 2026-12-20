@@ -15,6 +15,19 @@ import {
   type MachineDef
 } from '../types.js';
 
+/**
+ * Datapoint name prefix of the demo's machine models (`MachineFleet3D_Glb`, the graphics
+ * catalogue's resources): made in Blender (docs/wui-machine-fleet-3d/blender/models/), never part
+ * of a package — a project shows them once it has imported them under these names; until then,
+ * each machine keeps its procedural model.
+ */
+export const DEMO_MODEL_DP_PREFIX = 'MachineFleet3D_Glb_demo_';
+
+/** The reference (`familyGlbUrl`) of a demo machine model. */
+function demoModel(name: string): string {
+  return `dp:${DEMO_MODEL_DP_PREFIX}${name}`;
+}
+
 /** Machining (usinage) parameter set with demo values. */
 function usinageKpis(programme: string, outil: string, broche: number, avance: number): Kpi[] {
   return [
@@ -37,6 +50,7 @@ function soudageKpis(tension: number, intensite: number, vitesse: number): Kpi[]
 export const DEMO_MACHINES: MachineDef[] = [
   {
     id: 'four-600',
+    familyGlbUrl: demoModel('four-600'),
     name: 'FOUR 600T',
     type: 'four',
     variant: 600,
@@ -51,6 +65,7 @@ export const DEMO_MACHINES: MachineDef[] = [
   },
   {
     id: 'four-300',
+    familyGlbUrl: demoModel('four-300'),
     name: 'FOUR 300T',
     type: 'four',
     variant: 300,
@@ -62,6 +77,7 @@ export const DEMO_MACHINES: MachineDef[] = [
   },
   {
     id: 'robot-mag-1',
+    familyGlbUrl: demoModel('robot'),
     name: 'ROBOT MAG 1',
     type: 'robot',
     process: 'soudage',
@@ -73,6 +89,7 @@ export const DEMO_MACHINES: MachineDef[] = [
   },
   {
     id: 'positionneur-1',
+    familyGlbUrl: demoModel('positionneur'),
     name: 'POSITIONNEUR 1',
     type: 'positionneur',
     process: 'soudage',
@@ -84,6 +101,7 @@ export const DEMO_MACHINES: MachineDef[] = [
   },
   {
     id: 'tour-1',
+    familyGlbUrl: demoModel('tour-l'),
     name: 'TOUR CN L',
     type: 'tour',
     variant: 'L',
@@ -95,6 +113,7 @@ export const DEMO_MACHINES: MachineDef[] = [
   },
   {
     id: 'fraiseuse-1',
+    familyGlbUrl: demoModel('fraiseuse'),
     name: 'FRAISEUSE',
     type: 'fraiseuse',
     x: 28,
@@ -105,6 +124,7 @@ export const DEMO_MACHINES: MachineDef[] = [
   },
   {
     id: 'scie-1',
+    familyGlbUrl: demoModel('scie'),
     name: 'SCIE',
     type: 'scie',
     x: 78,
@@ -115,6 +135,7 @@ export const DEMO_MACHINES: MachineDef[] = [
   },
   {
     id: 'brocheuse-1',
+    familyGlbUrl: demoModel('brocheuse'),
     name: 'BROCHEUSE',
     type: 'brocheuse',
     x: 78,
@@ -125,6 +146,7 @@ export const DEMO_MACHINES: MachineDef[] = [
   },
   {
     id: 'ressuage-1',
+    familyGlbUrl: demoModel('ressuage'),
     name: 'TABLE RESSUAGE',
     type: 'ressuage',
     x: 70,

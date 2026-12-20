@@ -457,7 +457,7 @@ function makeBillboard(mats: MachineMaterials, w: number, h: number): Group {
 }
 
 /** Load an icon (SVG or raster, URL or data:) onto a billboard's plane texture. */
-export function applyBillboardTexture(group: Group, src: string): void {
+export function applyBillboardTexture(group: Group, src: string, onLoad?: () => void): void {
   const card = group.getObjectByName(BILLBOARD_CHILD);
   const mesh = card?.children.find((c): c is Mesh => c instanceof Mesh);
   const mat = mesh?.material;
@@ -471,6 +471,7 @@ export function applyBillboardTexture(group: Group, src: string): void {
         tex.needsUpdate = true;
         (mat as MeshBasicMaterial).map = tex;
         mat.needsUpdate = true;
+        onLoad?.();
       });
       img.src = finalSrc;
     })
