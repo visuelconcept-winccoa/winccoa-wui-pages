@@ -25,6 +25,9 @@
       "../../node_modules/@types"
     ],
     "paths": {
+      "@visuelconcept-winccoa/wui-ai-kit/*": [
+        "../wui-ai-kit/src/*"
+      ],
       "@visuelconcept-winccoa/wui-app-security/*": [
         "../wui-app-security/src/*"
       ],
