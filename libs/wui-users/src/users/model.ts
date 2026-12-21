@@ -16,6 +16,19 @@ export function emptyBits(): PermissionBits {
   return Array.from({ length: 32 }, () => false);
 }
 
+/**
+ * Level 1 (bit 0) is WinCC OA's minimum permission (`getUserPermission(1)`, "minimum" in `dist.ctl`): a user
+ * none of whose groups has it cannot log in.
+ */
+export const LOGIN_LEVEL = 1;
+
+/** The bits a new group starts with: level 1 only, so that its members can log in (the dialog lets it be unticked). */
+export function newGroupBits(): PermissionBits {
+  const bits = emptyBits();
+  bits[LOGIN_LEVEL - 1] = true;
+  return bits;
+}
+
 /** 32 bits, whatever came (missing bits off). */
 export function normalizeBits(bits: readonly boolean[] | undefined): PermissionBits {
   return Array.from({ length: 32 }, (_, i) => bits?.[i] === true);

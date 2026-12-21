@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bitsSummary, changedFields, emptyBits, groupNames, isAdMode, isValidName, memberIds, normalizeBits, permissionLabel, toggleId } from './model.js';
+import { bitsSummary, changedFields, emptyBits, groupNames, isAdMode, isValidName, memberIds, newGroupBits, normalizeBits, permissionLabel, toggleId } from './model.js';
 import type { OaGroup, OaUser } from './types.js';
 
 const user = (id: number, groupIds: number[]): OaUser => ({ id, name: `u${id}`, fullName: '', comment: '', enabled: true, language: '', osId: '', domain: '', groupIds });
@@ -16,6 +16,12 @@ describe('model', () => {
     expect(bits).toHaveLength(32);
     expect(bitsSummary(bits)).toBe('1, 3');
     expect(bitsSummary(emptyBits())).toBe('—');
+  });
+
+  it('starts a new group with level 1 only, so that its members can log in', () => {
+    const bits = newGroupBits();
+    expect(bits).toHaveLength(32);
+    expect(bitsSummary(bits)).toBe('1');
   });
 
   it('labels a level with its name when it has one', () => {
