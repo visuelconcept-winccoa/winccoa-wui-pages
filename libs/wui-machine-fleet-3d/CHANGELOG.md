@@ -3,6 +3,21 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
+## 0.11.2 — unreleased
+
+An atelier opens again from the overview on a site with thousands of machines (winccoa-fra-msp-stma: ateliers of
+1000 and 3000 machines, 4200 in all): the address changed, the page stayed on the overview, and the browser
+reported `[wui-router] navigate failed AbortError: Navigation was aborted`.
+
+- **The overview shows the live states 5 times a second at most**, as the atelier view does (0.11.1): each value
+  received copied the states of every machine, drew every card and its minimap again and recomputed what every
+  machine follows. With thousands of machines the page no longer answered, and opening an atelier was aborted.
+- **What the overview follows is recomputed only when a reference changes** (a machine reassigned, #376), not at
+  each value of a state.
+- **No error on the server's messages out of shape** (wui-fleet-core 0.3.6): the overview threw on each one —
+  thousands of `Cannot read properties of undefined (reading 'entries')` in `onStates`. The atelier view no longer
+  takes such a message for a save of its atelier, which read its document again.
+
 ## 0.11.1 — unreleased
 
 The 3D view lighter with hundreds of machines (measured on 1000 machines and live values at 100 to 3000 changes a

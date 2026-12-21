@@ -483,6 +483,17 @@ All writes are best-effort (never throw into the edit), no-op when the store is 
     lot refused at subscription until the missing names are left out alone (`onMissing`).
   - Paused when nobody looks: the view after 30 s off screen (IntersectionObserver) or in a hidden
     tab, the overview after 30 s in a hidden tab; seen again, they subscribe anew.
+  - **Never render per value received.** The view and the overview keep each value at once and
+    re-render at most every `LIVE_RENDER_MS` (200); the overview recomputes what it follows
+    (`watchStates`, over every machine of every atelier) only when a reference's value changes.
+    Before 0.11.2 the overview copied every state, drew every card and minimap and ran
+    `watchStates` per value: on a site with 4200 machines (winccoa-fra-msp-stma, ateliers of
+    1000 and 3000 machines) the page stopped answering, and opening an atelier from it was
+    aborted (`[wui-router] navigate failed AbortError: Navigation was aborted`).
+  - `dpConnect` passes the server message's `data` on as it is: a real WinCC OA also sends some
+    that are not `{ dp: [], value: [] }`. `connectLots` / `connectChecked` leave them out
+    (`isDpEmission`, wui-fleet-core 0.3.6); a `dpConnect` called directly must check the shape
+    before folding `dp` by position.
   - Others' saves (#402): the view follows `MachineFleet3D_<id>.json:_online.._stime` (not the
     document, ~200 kB at each save) and reads the document only for a write that is not its own
     (`ownWrites`: its saves sent in the last 15 s).

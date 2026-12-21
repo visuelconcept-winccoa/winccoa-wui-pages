@@ -58,6 +58,8 @@ const MINIMAP_HEIGHT_PX = 110;
 const MINIMAP_DOT_RADIUS_PX = 5.5;
 /** Time the page's tab stays hidden before the states stop being followed (winccoa-wui-pages#109). */
 const LIVE_PAUSE_MS = 30_000;
+/** The cards show the values received at most 5 times a second, as the atelier view does (0.11.1). */
+const LIVE_RENDER_MS = 200;
 
 @customElement('mf-atelier-overview')
 export class MfAtelierOverview extends LitElement {
@@ -101,6 +103,11 @@ export class MfAtelierOverview extends LitElement {
   /** The states are not followed while the page's tab stays hidden (winccoa-wui-pages#109). */
   private livePaused = false;
   private pauseTimer = 0;
+  /** Values received, not shown yet (normalised name → raw value): shown at most every LIVE_RENDER_MS. */
+  private readonly pendingStates = new Map<string, unknown>();
+  private liveRenderTimer = 0;
+  /** The machines' references (normalised): their value decides what is followed, the other values do not. */
+  private refDps = new Set<string>();
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -121,6 +128,9 @@ export class MfAtelierOverview extends LitElement {
     clearTimeout(this.pauseTimer);
     this.pauseTimer = 0;
     this.livePaused = false;
+    clearTimeout(this.liveRenderTimer);
+    this.liveRenderTimer = 0;
+    this.pendingStates.clear();
   }
 
   /**
@@ -147,8 +157,8 @@ export class MfAtelierOverview extends LitElement {
   };
 
   protected override updated(changed: PropertyValues): void {
-    // A reference that names another datapoint (a machine reassigned, #376) changes what is followed.
-    if (changed.has('ateliers') || changed.has('liveStates')) this.watchStates();
+    // A reference that names another datapoint (a machine reassigned, #376) changes what is followed: see flushStates.
+    if (changed.has('ateliers')) this.watchStates();
     if (changed.has('store') && this.store) void this.store.listCatalogs().then((c) => (this.catalogs = c)).catch(() => undefined);
   }
 
@@ -172,6 +182,7 @@ export class MfAtelierOverview extends LitElement {
         if (own.every(known)) groups.set(`${a.id}/${m.id}`, liveTargets(resolveMachine(m, read)).map((t) => t.dpe));
       }
     }
+    this.refDps = new Set([...refs].map(normDp));
     groups.set('refs', [...refs]);
     if (!this.liveFollow) {
       if ([...groups.values()].every((dps) => dps.length === 0)) return;
@@ -186,11 +197,30 @@ export class MfAtelierOverview extends LitElement {
     this.liveFollow.sync(groups);
   }
 
-  /** Values received: the cards' states computed again. */
+  /**
+   * Values received: kept, and shown at most every {@link LIVE_RENDER_MS}. Each value used to copy the states of every
+   * machine, draw every card and minimap again and recompute what every machine follows: with thousands of machines,
+   * as many times as values arrived, the page no longer answered — opening an atelier was aborted.
+   */
   private onStates(data: DpEmission): void {
+    for (const [i, dp] of data.dp.entries()) this.pendingStates.set(normDp(dp), data.value[i]);
+    this.liveRenderTimer ||= window.setTimeout(() => this.flushStates(), LIVE_RENDER_MS);
+  }
+
+  /** The values received since the last time, shown at once; what is followed is recomputed only if a reference changed. */
+  private flushStates(): void {
+    this.liveRenderTimer = 0;
+    if (this.pendingStates.size === 0) return;
     const next = new Map(this.liveStates);
-    for (const [i, dp] of data.dp.entries()) next.set(normDp(dp), data.value[i]);
+    let refChanged = false;
+    for (const [key, value] of this.pendingStates) {
+      if (this.refDps.has(key) && (!next.has(key) || next.get(key) !== value)) refChanged = true;
+      next.set(key, value);
+    }
+    this.pendingStates.clear();
     this.liveStates = next;
+    // A reference known or naming another datapoint (a machine reassigned, #376): its machine is followed (again).
+    if (refChanged) this.watchStates();
   }
 
   /** Datapoints refused alone: left out; a reference among them names nothing, its machine followed all the same. */
