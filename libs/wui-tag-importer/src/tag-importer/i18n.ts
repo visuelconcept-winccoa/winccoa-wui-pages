@@ -197,7 +197,12 @@ export const MSG = {
     cancel: ml('Cancel', 'Annuler', 'Abbrechen')
   },
   common: {
-    forbidden: ml('You lack the permission for this action.', 'Permission manquante pour cette action.', 'Fehlende Berechtigung für diese Aktion.')
+    forbidden: ml('You lack the permission for this action.', 'Permission manquante pour cette action.', 'Fehlende Berechtigung für diese Aktion.'),
+    viewForbidden: ml(
+      'You are not allowed to view this page.',
+      'Vous n’êtes pas autorisé à consulter cette page.',
+      'Sie dürfen diese Seite nicht ansehen.'
+    )
   }
 } as const;
 

@@ -655,6 +655,11 @@ string adImportGroups(string json)
     shared_ptr<UserManagementGroup> g = new UserManagementGroup(name, (string)entry.value("osId", ""));
     g.setFullName(name);
     g.setComment((string)entry.value("comment", ""));
+    // Level 1 (bit 0), WinCC OA's minimum: without it the group's members cannot log in.
+    // GroupSelect::saveGroups leaves every bit off; the others are given in the group dialog afterwards.
+    bit32 loginLevel;
+    setBit(loginLevel, 0, true);
+    g.setGroupPermission(loginLevel);
     m.addGroup(g);
     dynAppend(created, name);
   }

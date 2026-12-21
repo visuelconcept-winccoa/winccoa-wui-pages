@@ -3,6 +3,17 @@
 
 # Changelog — @visuelconcept-winccoa/wui-process-monitor
 
+## 0.4.1 — unreleased
+
+Requires wui-app-security `^0.1.5` and wui-kit `^0.1.3`. Deploy the page and the backend together.
+
+- **Role `view` enforced**: declared but checked nowhere before, assigning it changed nothing. Denied
+  (live), the page shows only a "not allowed" message, drops what it had read, closes its dialogs and
+  stops refreshing; `GET /managers` and `GET /history` answer 403.
+- **Who calls**: every call carries the logged-in user's WebUI token (`withAuth()` of wui-kit). The
+  route guard and the trace take the user from it — the dashboard has no webserver session — instead
+  of letting an unidentified call through.
+
 ## 0.4.0 — 2026-11-05
 
 **Upgrade.** Update the **aggregator first** (the processMonitor manager of the webserver's

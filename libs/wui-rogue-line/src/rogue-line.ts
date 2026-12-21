@@ -14,8 +14,8 @@
  * - pause (settings), level summary, the end of the run with the ranking and the WinCC OA /
  *   Visuel Concept end card.
  *
- * Roles (Application Security): `play` (the page) and `configure` (RogueLine_Config, edited in
- * PARA — declared so that an admin can restrict it). Registered at `/rogue-line`.
+ * Role (Application Security): `play` (the page). RogueLine_Config is edited in PARA, under PARA's
+ * own roles. Registered at `/rogue-line`.
  */
 import '@wincc-oa/wui-ix-wrappers/wui-content-header/wui-content-header.js';
 import '@wincc-oa/wui-oarxjs-context/components/wui-context-generator/wui-context-generator.js';

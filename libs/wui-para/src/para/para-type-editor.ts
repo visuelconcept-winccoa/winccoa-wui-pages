@@ -21,6 +21,7 @@
  */
 import { OaRxJsApi } from '@etm-professional-control/oa-rx-js-api';
 import { hasRole$ } from '@visuelconcept-winccoa/wui-kit/data/app-security.js';
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
 import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
 import { LitElement, css, html, nothing, type TemplateResult } from 'lit';
 import { property, state } from 'lit/decorators.js';
@@ -609,11 +610,15 @@ export class WuiParaTypeEditor extends LitElement {
     this.busy = true;
     try {
       const url = existing ? CHANGE_TYPE_URL : CREATE_TYPE_URL;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ typeName, structure })
-      });
+      // The WebUI token: changing a type is role-checked server-side (withAuth of wui-kit).
+      const response = await fetch(
+        url,
+        withAuth({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ typeName, structure })
+        })
+      );
       const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (response.ok && result.ok) {
         this.setStatus(existing ? typeUpdatedMsg(typeName) : typeCreatedMsg(typeName), true);
@@ -637,7 +642,7 @@ export class WuiParaTypeEditor extends LitElement {
     const name = this.selectedTypeName;
     this.busy = true;
     try {
-      const response = await fetch(`${DELETE_TYPE_BASE}/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      const response = await fetch(`${DELETE_TYPE_BASE}/${encodeURIComponent(name)}`, withAuth({ method: 'DELETE' }));
       const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (response.ok && result.ok) {
         this.confirmDelete = false;

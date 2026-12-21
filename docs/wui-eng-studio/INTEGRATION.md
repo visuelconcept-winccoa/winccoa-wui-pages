@@ -340,7 +340,9 @@ the page for `registerModuleRoles`), OPEN until an admin assigns groups:
 - `checkin` — apply the workspace to the live project.
 
 The page gates its affordances via `hasRole$`; the backend enforces the same on
-the write routes.
+the write routes, on the user of the WebUI token every `/api/eng` call carries
+(`withAuth()` of wui-kit in `data/http-gateway.ts`, since 0.1.5) — `GET /roles`
+answers that user's own grants.
 
 ## Language
 

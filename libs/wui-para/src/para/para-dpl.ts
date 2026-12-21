@@ -14,6 +14,8 @@
  * export/import on the server.
  */
 
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
+
 import { localize, ml } from './i18n.js';
 
 const EXPORT_URL = '/api/para/dpl/export';
@@ -41,8 +43,9 @@ export interface DplResult {
   count?: number;
 }
 
+/** A JSON POST with the WebUI token: export and import are role-checked server-side (withAuth of wui-kit). */
 function jsonPost(body: object): RequestInit {
-  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  return withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
 
 /** Decode base64 to bytes without blowing the call stack on large payloads. */

@@ -54,21 +54,26 @@ vi.mock('@wincc-oa/wui-i18n-shared/localize-multilang.js', () => {
   return { localize, localizeDir: localize };
 });
 vi.mock('@wincc-oa/wui-iam-data/token-service.js', () => ({ TokenService: class {} }));
+// No logged-in user here: resolving it fails, as without a shell (fleet-core then follows no user).
+vi.mock('@wincc-oa/wui-iam-data/user-service.js', () => ({ WuiUserService: class WuiUserService {} }));
 vi.mock('@etm-professional-control/oa-rx-js-api', () => ({ OaRxJsApi: class {} }));
 vi.mock('@wincc-oa/wui-dashboard-data/services/dashboard/dashboard.service.js', () => ({ DashboardService: class {} }));
 vi.mock('@wincc-oa/wui-models/events/router-event.js', () => ({ RouterEvent: class extends Event {} }));
 vi.mock('tsyringe', () => ({
   container: {
-    resolve: () => ({
-      dpGet: () => of(2),
-      dpConnect: (dps: string[]) => {
-        live.connects.push(dps);
-        return new Observable(() => {
-          live.subscribed += 1;
-          return () => (live.subscribed -= 1);
-        });
-      }
-    })
+    resolve: (token: { name?: string }) => {
+      if (token?.name === 'WuiUserService') throw new Error('no shell');
+      return {
+        dpGet: () => of(2),
+        dpConnect: (dps: string[]) => {
+          live.connects.push(dps);
+          return new Observable(() => {
+            live.subscribed += 1;
+            return () => (live.subscribed -= 1);
+          });
+        }
+      };
+    }
   }
 }));
 // The editing dialogs and overlays of the page: not part of the display-only view.
@@ -208,9 +213,9 @@ describe('<wui-fleet-3d-view>', () => {
     expect(inner?.hasAttribute('display-only')).toBe(true);
     expect(scenes).toHaveLength(1);
     expect(scenes[0].started).toBeGreaterThan(0);
-    // One dpConnect block for the bound datapoints.
-    expect(live.connects).toEqual([['Sim_m1.state', 'Sim_m2.state']]);
-    expect(live.subscribed).toBe(1);
+    // One dpConnect per machine, for its bound datapoints (0.10.0, #109).
+    expect(live.connects).toEqual([['Sim_m1.state'], ['Sim_m2.state']]);
+    expect(live.subscribed).toBe(2);
     expect(inner?.shadowRoot?.textContent).toContain('Atelier usinage');
     const shown = icons(el);
     for (const absent of ['arrow-left', 'pen', 'trashcan', 'move', 'upload', 'download', 'box-open', 'building1', 'configuration']) {
@@ -270,7 +275,7 @@ describe('<wui-fleet-3d-view>', () => {
     expect(el.viewState).toBe('ready');
     expect(scenes).toHaveLength(2);
     expect(scenes[1].disposed).toBe(false);
-    expect(live.subscribed).toBe(1);
+    expect(live.subscribed).toBe(2); // one per machine again
   });
 
   it('a request still in flight when it leaves the DOM builds nothing', async () => {

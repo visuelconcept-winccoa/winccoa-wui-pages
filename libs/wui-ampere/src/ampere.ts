@@ -181,6 +181,9 @@ export class WuiAmpere extends LitElement {
   /** Application-Security grant for the 'edit' role (open until assigned). */
   @state() private canEdit = true;
 
+  /** Application-Security grant for the 'view' role (open until assigned): without it, no network is read or shown. */
+  @state() private canView = true;
+
   private readonly store = new AmpereStore();
   private readonly api = this.resolveApi();
   private dpSub = new Subscription();
@@ -204,11 +207,27 @@ export class WuiAmpere extends LitElement {
           <wui-content-header></wui-content-header>
         </wui-context-generator>
         <div class="body">
-          ${this.importError ? html`<div class="notice error"><ix-icon name="warning"></ix-icon>${this.importError}</div>` : nothing}
-          ${this.offline ? html`<div class="notice"><ix-icon name="info"></ix-icon>${localizeDir(MSG.page.offline)}</div>` : nothing}
-          ${this.renderBody()}
+          ${this.canView ? this.renderNotices() : nothing}
+          ${this.canView ? this.renderBody() : this.renderForbidden()}
         </div>
       </div>
+      ${this.canView ? this.renderDialogs() : nothing}
+    `;
+  }
+
+  private renderNotices(): TemplateResult {
+    return html`
+      ${this.importError ? html`<div class="notice error"><ix-icon name="warning"></ix-icon>${this.importError}</div>` : nothing}
+      ${this.offline ? html`<div class="notice"><ix-icon name="info"></ix-icon>${localizeDir(MSG.page.offline)}</div>` : nothing}
+    `;
+  }
+
+  private renderForbidden(): TemplateResult {
+    return html`<div class="center empty"><ix-typography>${localizeDir(MSG.page.viewForbidden)}</ix-typography></div>`;
+  }
+
+  private renderDialogs(): TemplateResult {
+    return html`
       ${this.editingNetwork === undefined
         ? nothing
         : html`<am-network-dialog
@@ -233,6 +252,26 @@ export class WuiAmpere extends LitElement {
       this.canEdit = granted;
       if (!granted && this.editing) this.setEditing(false);
     });
+    this.roleSub.add(hasRole$('ampere', 'view').subscribe((granted) => this.onViewGrant(granted)));
+  }
+
+  /**
+   * `view` granted or revoked (live). Revoked: the networks read are dropped, the live
+   * values no longer followed and the dialogs closed. Granted back: read again.
+   */
+  private onViewGrant(granted: boolean): void {
+    if (granted === this.canView) return;
+    this.canView = granted;
+    if (granted) {
+      void this.refresh();
+      return;
+    }
+    if (this.editing) this.setEditing(false);
+    this.networks = [];
+    this.selection = [];
+    this.editingNetwork = undefined;
+    this.deletingId = null;
+    this.importError = '';
   }
 
   override disconnectedCallback(): void {
@@ -263,6 +302,7 @@ export class WuiAmpere extends LitElement {
    * notices — just the live diagram stretched to the host box (display mode).
    */
   private renderEmbedded(): TemplateResult {
+    if (!this.canView) return this.renderForbidden();
     if (this.loading) return html`<div class="center"><ix-spinner></ix-spinner></div>`;
     const network = this.selectedNetwork();
     if (!network) return html`<div class="center empty"><ix-typography>${localizeDir(MSG.page.missing)}</ix-typography></div>`;
@@ -678,10 +718,13 @@ export class WuiAmpere extends LitElement {
   // --- data flow -------------------------------------------------------------
 
   private async refresh(): Promise<void> {
+    if (!this.canView) return;
     this.loading = true;
-    this.networks = await this.store.listNetworks();
+    const networks = await this.store.listNetworks();
     this.offline = this.store.offline;
     this.loading = false;
+    // `view` revoked while reading: show nothing of it.
+    if (this.canView) this.networks = networks;
   }
 
   private selectedNetwork(): Network | undefined {

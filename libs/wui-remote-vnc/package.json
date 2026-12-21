@@ -1,7 +1,7 @@
 {
   "name": "@visuelconcept-winccoa/wui-remote-vnc",
   "type": "module",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Remote VNC — standalone WinCC OA WebUI page: manage VNC connections (one RemoteVnc_Connection datapoint each) and open a session in-browser via bundled noVNC over a same-origin /api/vnc/ws relay.",
   "author": {
     "name": "Visuel Concept"
@@ -18,7 +18,7 @@
     "@visuelconcept-winccoa/wui-kit": "^0.1.0",
     "@novnc/novnc": "1.4.0",
     "@visuelconcept-winccoa/wui-para": "^0.1.0",
-    "@visuelconcept-winccoa/wui-app-security": "^0.1.0"
+    "@visuelconcept-winccoa/wui-app-security": "^0.1.5"
   },
   "peerDependencies": {
     "lit": "*",

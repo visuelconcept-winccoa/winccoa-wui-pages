@@ -85,6 +85,7 @@ export class WuiTagImporter extends LitElement {
   @state() private groupName = '';
   @state() private childNames: Record<string, string> = {};
   // roles (open by default until an admin assigns groups)
+  @state() private roleView = true;
   @state() private roleImportFile = true;
   @state() private roleBrowse = true;
   @state() private roleCreate = true;
@@ -97,9 +98,11 @@ export class WuiTagImporter extends LitElement {
   override connectedCallback(): void {
     super.connectedCallback();
     registerModuleRoles(appSecurityRoles as AppModuleRoles);
+    this.permSub.add(hasRole$(MODULE_ID, 'view').subscribe((g) => this.onViewGrant(g)));
     this.permSub.add(hasRole$(MODULE_ID, 'import-file').subscribe((g) => (this.roleImportFile = g)));
     this.permSub.add(hasRole$(MODULE_ID, 'browse').subscribe((g) => (this.roleBrowse = g)));
     this.permSub.add(hasRole$(MODULE_ID, 'create').subscribe((g) => (this.roleCreate = g)));
+    if (!this.roleView) return; // read once `view` is granted (onViewGrant)
     void this.loadConnections();
     void this.loadDrivers();
   }
@@ -110,11 +113,30 @@ export class WuiTagImporter extends LitElement {
     if (this.stateTimer !== undefined) globalThis.clearInterval(this.stateTimer);
   }
 
+  /**
+   * `view` granted or revoked (live). Revoked: the import under way is dropped (file, plan,
+   * results) and the page says so. Granted back: the connections are read again.
+   */
+  private onViewGrant(granted: boolean): void {
+    if (granted === this.roleView) return;
+    this.roleView = granted;
+    if (granted) {
+      void this.loadConnections();
+      void this.loadDrivers();
+      return;
+    }
+    this.reset();
+    this.confirmOpen = false;
+    this.connections = [];
+    this.drivers = [];
+    this.existingTypes = [];
+  }
+
   override updated(): void {
     // Live-refresh the connection state only while the browse step is shown.
-    if (this.step === 'select' && this.stateTimer === undefined) {
+    if (this.roleView && this.step === 'select' && this.stateTimer === undefined) {
       this.stateTimer = globalThis.setInterval(() => void this.loadConnections(), CONN_STATE_POLL_MS);
-    } else if (this.step !== 'select' && this.stateTimer !== undefined) {
+    } else if ((!this.roleView || this.step !== 'select') && this.stateTimer !== undefined) {
       globalThis.clearInterval(this.stateTimer);
       this.stateTimer = undefined;
     }
@@ -135,12 +157,14 @@ export class WuiTagImporter extends LitElement {
         </wui-context-generator>
 
         <div class="body">
-          ${this.renderStepper()}
-          ${this.error ? html`<ix-message-bar type="alert" @closed=${() => (this.error = '')}>${this.error}</ix-message-bar>` : nothing}
-          <div class="step">${this.renderStep()}</div>
+          ${this.roleView
+            ? html`${this.renderStepper()}
+                ${this.error ? html`<ix-message-bar type="alert" @closed=${() => (this.error = '')}>${this.error}</ix-message-bar>` : nothing}
+                <div class="step">${this.renderStep()}</div>`
+            : html`<ix-message-bar type="warning" .dismissible=${false}>${localizeDir(MSG.common.viewForbidden)}</ix-message-bar>`}
         </div>
       </div>
-      ${this.confirmOpen && this.plan
+      ${this.roleView && this.confirmOpen && this.plan
         ? html`<div class="confirm-overlay" @click=${() => (this.confirmOpen = false)}>
             <div class="confirm-panel" @click=${(e: Event) => e.stopPropagation()}>
               <div class="confirm-msg">

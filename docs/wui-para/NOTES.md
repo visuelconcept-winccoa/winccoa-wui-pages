@@ -163,6 +163,12 @@ app-security manifest): `view`, `edit-types`, `edit-values`, `dpl-import`.
 All OPEN until an admin assigns groups in `/app-security`
 (docs/wui-app-security/INTEGRATION.md).
 
+- **`view`** (gated since 0.1.5 — declared but unchecked before, so assigning
+  it changed nothing): denied → `para.ts` renders only a "not allowed" message,
+  no tab/tree/assistant is mounted (no reads); server-side it gates
+  `dpl/export` only (the one PARA-only read route — `GET /dptype/:name` is the
+  shared probe of every DP-JSON store, see below). The menu entry stays
+  visible: menu gating by role is not supported (wui-app-security NOTES).
 - **UI gating** (`hasRole$`, subscribed per component): `edit-types` hides the
   model-tab mutations (new type, add element/substruct, node delete, save,
   delete type — para-type-editor); `edit-values` hides the value/config write
@@ -172,12 +178,27 @@ All OPEN until an admin assigns groups in `/app-security`
 - **Server-side** (`requireRole` in paraRoute, guard shipped via
   `appSecurityGuard.ts` in the para `wuiPage.backend.shared`): `dptype/change` +
   `DELETE /dptype/:name` → `edit-types`; `dp/rename` → `edit-values`;
-  `dpl/import` → `dpl-import`.
+  `dpl/import` → `dpl-import`; `dpl/export` → `view`. The page sends its
+  WebUI token on those calls (`withAuth()` of wui-kit, since 0.1.5: rename and
+  delete in para-dp-dialog, change/delete in para-type-editor, para-dpl): the
+  guard knows who calls without the webserver's HTTP authentication. Other
+  modules calling `dptype/change` send it too (fleet-core, ai-kit, city-drive).
 - ⚠️ **Deliberately NOT gated at the API level**: `dptype/create`, `dp/create`,
   `dp/set`, `DELETE /dp/:name` — they are the SHARED persistence API used by
   every DP-JSON page store (mosaic, ampère, app-security…); gating them with
   PARA roles would 403 an operator saving another page's data. They are gated
   in the PARA UI only.
+- **Application Security data is refused** (403, whatever the role,
+  `protectAppSecurity` in paraRoute — since 0.1.5): setting an
+  `AppSecurity_*.assignments` element (any form: batch, system prefix, config
+  attribute), renaming an `AppSecurity_*` datapoint or renaming into one,
+  deleting one, changing or deleting the `AppSecurity_Module` type. The role
+  assignments hold every module's rights: their only writer is
+  `POST /api/app-security/assignments` (role `app-security/manage`). Creating
+  those datapoints and writing `.module` / `.roles` (a module's
+  self-registration) stay open. The PARA page shows the 403 like any failed
+  write. Not covered: a DPL import (`dpl-import`) that carries these
+  datapoints — the ASCII manager imports whatever the file holds.
 - `edit-values` also gates the **Archive** and **Alarm** tabs' writes (archive
   group select + enable toggle in para-archive; Apply/Disable in para-alarm) —
   they write `_archive` / `_alert_hdl` configs through the same dp/set API.

@@ -14,7 +14,9 @@
  * sensitive backend routes apply the same rules server-side (requireRole).
  * Per the validated design a role with NO assigned group is OPEN to every
  * connected user — deploying this page locks nothing until roles are assigned.
- * This page protects itself with its own `manage` role.
+ * This page protects itself with its own `manage` role, and never saves an
+ * assignment of that role its author would not hold (anti-lockout,
+ * app-security/lockout.ts — OA root always holds it).
  */
 import '@wincc-oa/wui-ix-wrappers/wui-content-header/wui-content-header.js';
 import '@wincc-oa/wui-oarxjs-context/components/wui-context-generator/wui-context-generator.js';
@@ -31,8 +33,19 @@ import {
   type AppSecurityIdentity
 } from '@visuelconcept-winccoa/wui-kit/data/app-security.js';
 import appSecurityRoles from './app-security.roles.json';
-import { AppSecurityStore, type ModuleEntry, type OaGroup } from './app-security/store.js';
+import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang-string.js';
+import { SELF_MODULE, SELF_ROLE, lockoutOf } from './app-security/lockout.js';
+import { AppSecurityStore, type ModuleEntry, type OaGroup, type SaveResult } from './app-security/store.js';
 import { MSG, catalogCountMsg, discoveredMsg, localize, localizeDir } from './app-security/i18n.js';
+
+/** What the page says when a save does not go through. */
+const SAVE_ERRORS: Record<SaveResult, MultiLangString | null> = {
+  ok: null,
+  forbidden: MSG.page.forbidden,
+  lockout: MSG.page.lockoutSelf,
+  'unknown-identity': MSG.page.lockoutUnknown,
+  failed: MSG.page.saveFailed
+};
 
 /** The role editor currently open (one at a time). */
 interface RoleEdit {
@@ -54,6 +67,8 @@ export class WuiAppSecurity extends LitElement {
   @state() private canManage = true;
   @state() private edit: RoleEdit | null = null;
   @state() private info = '';
+  /** Why the last save was refused or failed (null: it was not). */
+  @state() private saveError: MultiLangString | null = null;
 
   private readonly store = new AppSecurityStore();
   private roleSub = new Subscription();
@@ -63,7 +78,10 @@ export class WuiAppSecurity extends LitElement {
     // Self-registration: this page declares its own role like any module,
     // from its own app-security.roles.json fragment.
     registerModuleRoles(appSecurityRoles as AppModuleRoles);
-    this.roleSub = hasRole$('app-security', 'manage').subscribe((granted) => (this.canManage = granted));
+    this.roleSub = hasRole$(SELF_MODULE, SELF_ROLE).subscribe((granted) => {
+      this.canManage = granted;
+      if (!granted) this.edit = null; // revoked live: the open editor goes too
+    });
     // Reactive identity: re-emits when the shell session user changes
     // (login/logout without a SPA reload) or loads late — the banner always
     // shows the CURRENT user, never a stale or not-yet-loaded one.
@@ -104,6 +122,9 @@ export class WuiAppSecurity extends LitElement {
             ? nothing
             : html`<div class="notice error"><ix-icon name="warning"></ix-icon>${localizeDir(MSG.page.forbidden)}</div>`}
           ${this.info ? html`<div class="notice ok"><ix-icon name="info"></ix-icon>${this.info}</div>` : nothing}
+          ${this.saveError
+            ? html`<div class="notice error"><ix-icon name="warning"></ix-icon>${localizeDir(this.saveError)}</div>`
+            : nothing}
           ${this.renderBody()}
         </div>
       </div>
@@ -278,6 +299,7 @@ export class WuiAppSecurity extends LitElement {
 
   private beginEdit(entry: ModuleEntry, roleId: string): void {
     this.info = '';
+    this.saveError = null;
     this.edit = { module: entry.module, roleId, groups: new Set(entry.assignments[roleId] ?? []), free: '' };
     // The group directory may have become available since page load (backend
     // deployed later) — retry when the picker is actually needed.
@@ -305,14 +327,23 @@ export class WuiAppSecurity extends LitElement {
 
   private async saveEdit(entry: ModuleEntry, clear: boolean): Promise<void> {
     const edit = this.edit;
-    if (!edit) return;
+    if (!edit || !this.canManage) return;
     const next: AppRoleAssignments = { ...entry.assignments };
     const groups = clear ? [] : [...edit.groups].sort((a, b) => a.localeCompare(b));
     if (groups.length === 0) delete next[edit.roleId];
     else next[edit.roleId] = groups;
-    await this.store.saveAssignments(entry, next);
+    // Anti-lockout: never save an assignment of this page's own `manage` role that the
+    // current user would not hold (the editor stays open to fix it).
+    const lockout = lockoutOf(entry.module, next, this.me);
+    if (lockout !== 'none') {
+      this.saveError = lockout === 'self' ? MSG.page.lockoutSelf : MSG.page.lockoutUnknown;
+      return;
+    }
+    // The backend checks the same again (manage, anti-lockout) — and says why it refuses.
+    const result = await this.store.saveAssignments(entry, next);
     this.offline = this.store.offline;
-    this.edit = null;
+    this.saveError = SAVE_ERRORS[result];
+    if (result === 'ok') this.edit = null;
     this.entries = [...this.entries];
   }
 

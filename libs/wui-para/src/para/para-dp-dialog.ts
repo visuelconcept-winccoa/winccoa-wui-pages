@@ -18,6 +18,7 @@
  * scopes every operation to the owning datapoint type, matching the backend
  * 409 contract (an empty dpType skips the guard).
  */
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
 import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
 import { LitElement, css, html, nothing, type TemplateResult } from 'lit';
 import { property, state } from 'lit/decorators.js';
@@ -271,7 +272,8 @@ export class WuiParaDpDialog extends LitElement {
     this.busy = true;
     this.error = '';
     try {
-      const response = await fetch(request.url, request.init);
+      // The WebUI token: rename is role-checked server-side (withAuth of wui-kit).
+      const response = await fetch(request.url, withAuth(request.init));
       const result = await response.json().catch(() => ({}));
       if (response.ok && result.ok) {
         if (this.mode === 'delete') {
@@ -307,7 +309,7 @@ export class WuiParaDpDialog extends LitElement {
         this.progress = dpDeletingProgressMsg(done, total);
         const request = this.buildDeleteRequest(target.dp, target.dpType);
         try {
-          const response = await fetch(request.url, request.init);
+          const response = await fetch(request.url, withAuth(request.init));
           const result = await response.json().catch(() => ({}));
           if (response.ok && result.ok) {
             this.deletedDps.push(target.dp);

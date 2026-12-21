@@ -20,6 +20,7 @@
  * backend, which publishes it to Supabase Storage (backend/supabasePublish.ts) and answers
  * its link; the podium shows it as a QR code ("Scan to get your photo") with the upload state.
  */
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
 import { toString as qrToString } from 'qrcode';
 
 export type BoothSource = { kind: 'off' } | { kind: 'webcam' } | { kind: 'local'; id: string; width?: number; height?: number } | { kind: 'rtsp'; id: string };
@@ -92,7 +93,7 @@ export function closePreview(stream: MediaStream | null): void {
 /** The photo, as a JPEG data URL: the current frame of the preview, or a snapshot of the RTSP camera. */
 export async function takePhoto(src: BoothSource, video: HTMLVideoElement | null): Promise<string> {
   if (src.kind === 'rtsp') {
-    const res = await fetch(`${SNAPSHOT_URL}/${encodeURIComponent(src.id)}`, { cache: 'no-store' });
+    const res = await fetch(`${SNAPSHOT_URL}/${encodeURIComponent(src.id)}`, withAuth({ cache: 'no-store' }));
     if (!res.ok) throw new Error(`camera snapshot ${res.status}`);
     const blob = await res.blob();
     return new Promise((ok, ko) => {
@@ -143,7 +144,7 @@ export interface Publication {
 
 /** Hands the match's photo to the backend for Supabase; `off` when the backend has no Supabase set. */
 export async function publishPhoto(image: string): Promise<Publication> {
-  const res = await fetch(PUBLISH_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) });
+  const res = await fetch(PUBLISH_URL, withAuth({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) }));
   if (!res.ok) throw new Error(`photo not published (${res.status})`);
   const body = (await res.json()) as { id?: string | null; url?: string | null };
   if (!body.id) return { id: null, url: null, state: 'off', error: '' };
@@ -153,7 +154,7 @@ export async function publishPhoto(image: string): Promise<Publication> {
 /** The upload state of a published photo. */
 export async function publicationStatus(p: Publication): Promise<Publication> {
   if (!p.id) return p;
-  const res = await fetch(`${PUBLISH_URL}/${encodeURIComponent(p.id)}`, { cache: 'no-store' });
+  const res = await fetch(`${PUBLISH_URL}/${encodeURIComponent(p.id)}`, withAuth({ cache: 'no-store' }));
   if (!res.ok) return p;
   const s = (await res.json()) as { state?: Publication['state']; error?: string; url?: string | null };
   return { ...p, state: s.state ?? p.state, error: s.error ?? '', url: s.url ?? p.url };
@@ -167,11 +168,14 @@ export function qrSvg(text: string): Promise<string> {
 
 /** Saves the photo for one player (file named after the email); returns the file name. */
 export async function savePhoto(image: string, email: string, nickname: string): Promise<string> {
-  const res = await fetch(PHOTO_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ image, email, nickname })
-  });
+  const res = await fetch(
+    PHOTO_URL,
+    withAuth({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image, email, nickname })
+    })
+  );
   if (!res.ok) throw new Error(`photo not saved (${res.status})`);
   const body = (await res.json()) as { file?: string };
   return String(body.file ?? '');

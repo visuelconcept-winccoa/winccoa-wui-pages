@@ -80,7 +80,7 @@ A machine **in fault** flashes red on its stack light, sparks, and keeps the lev
 until it is repaired. The repair happens in the game only: nothing is written to the plant. When
 its datapoint goes back to normal and then faults again, the machine has to be repaired again.
 
-`RogueLine_Config.json` (edited in PARA, role `configure`):
+`RogueLine_Config.json` (edited in PARA, under PARA's roles: `para/edit-values`):
 
 ```json
 { "machines": [{ "id": 1, "dpe": "Cell1.Robot.State", "run": [1], "fault": [2, 3] }] }
@@ -110,10 +110,11 @@ they stay in memory: the ranking of the session only.
 | Role | What it opens |
 | --- | --- |
 | `play` | The page: playing and adding one's runs to the ranking |
-| `configure` | Changing `RogueLine_Config` (declared so that an admin can restrict it; edited in PARA) |
 
 Declared in `libs/wui-rogue-line/src/app-security.roles.json`. Roles are open until an admin
-assigns groups.
+assigns groups. `RogueLine_Config` is changed in PARA: `para/edit-values` restricts it. The
+`configure` role declared until 0.1.0 locked nothing (no check in this module, none in PARA) and
+was removed; an assignment of it is shown as stale in `/app-security`, for the admin to drop.
 
 ## Module
 

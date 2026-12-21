@@ -7,6 +7,18 @@ The module's contracts are documented in its sources for now: the page (`src/pro
 backend route (`backend/processMonitorRoute.ts`, `/api/process-monitor`) and the `processMonitor`
 manager (`managers/processMonitor/index.js`, MSA vRPC service `ProcessMonitor_<hostname>`).
 
+## Roles — `view` (0.4.1)
+
+`view` was declared but checked nowhere before 0.4.1: assigning it changed nothing. Now, denied
+(live): the page shows only a "not allowed" message, drops the instances and history it had read,
+closes its dialogs and stops refreshing; `GET /managers` and `GET /history` answer 403 (only this
+page calls `/api/process-monitor`). The other roles (`control`, `edit-managers`, `deploy`,
+`logs-read`, `manage-instances`) were already gated in the page and on their routes.
+
+Every call to `/api/process-monitor` carries the WebUI token (`withAuth()` of wui-kit, `data/api.ts`):
+the route guard, and the trace's user, come from it — not from the webserver session, which the
+dashboard does not have. The `clientUser` the page still sends is only the trace's fallback.
+
 ## Managers table — the pmon fields
 
 `pmon-client.js` merges `MGRLIST:LIST` (configuration: start mode, `secKill`, restart count, reset

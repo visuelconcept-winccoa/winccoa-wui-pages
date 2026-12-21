@@ -22,7 +22,7 @@ import { ProcessMonitorController, actorOf, whenBodyFlag } from './processMonito
  *   GET  /health                           -> { ok, vrpc, serviceName, serviceAvailable, serviceStatus, error? }
  *                                             (probes the manager: `serviceAvailable: false`
  *                                              means it is stopped or needs a restart)
- *   GET  /managers                        -> { ok, instances: [{system, hostname, updated, managers, dp, local, status}], managers }
+ *   GET  /managers                        -> { ok, instances: [{system, hostname, updated, managers, dp, local, status}], managers }  (role view)
  *                                             status = { state, checkedAt, version, startedAt, error? }, state one of
  *                                             connected | pmon-unreachable | agent-too-old | agent-unreachable | not-checkable
  *                                             (every node pinged over vRPC in this one request — issue 39)
@@ -44,7 +44,7 @@ import { ProcessMonitorController, actorOf, whenBodyFlag } from './processMonito
  *                                          -> { ok, host, files: [{name, text, offset, size, truncated, reset, bak?}] }
  *   POST /logs/export { node, files[], mergeBak? } -> the whole files (role logs-read)
  *   POST /logs/exported { host, files[], kind, format?, mergeBak? } -> { ok }  (an export, traced; role logs-read)
- *   GET  /history                          -> { ok, entries }  (History tab, newest first)
+ *   GET  /history                          -> { ok, entries }  (History tab, newest first; role view)
  * Every write carries who asks (`actorOf`): the manager traces it — audit line + History entry.
  */
 export class ProcessMonitorRoute {
@@ -64,7 +64,9 @@ export class ProcessMonitorRoute {
     // (open until the admin assigns groups — see appSecurityGuard).
     const MODULE_ID = 'process-monitor';
     router.get('/health', controller.health);
-    router.get('/managers', controller.managers);
+    // Reading the hosts' managers and the operations history is the `view` role
+    // (no other module calls /api/process-monitor).
+    router.get('/managers', requireRole(MODULE_ID, 'view'), controller.managers);
     router.post('/manager', requireRole(MODULE_ID, 'control'), controller.manager);
     // Editing the pmon configuration (add/remove entries in config/progs) is a
     // separate, more sensitive capability than start/stop → its own role.
@@ -96,7 +98,7 @@ export class ProcessMonitorRoute {
     router.post('/logs/read', requireRole(MODULE_ID, 'logs-read'), controller.logsRead);
     router.post('/logs/export', requireRole(MODULE_ID, 'logs-read'), controller.logsExport);
     router.post('/logs/exported', requireRole(MODULE_ID, 'logs-read'), controller.logsExported);
-    router.get('/history', controller.history);
+    router.get('/history', requireRole(MODULE_ID, 'view'), controller.history);
 
     return router;
   }

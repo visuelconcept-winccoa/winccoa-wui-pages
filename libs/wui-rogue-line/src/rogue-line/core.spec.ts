@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
 // SPDX-FileCopyrightText: 2026 VISUEL CONCEPT
 // SPDX-License-Identifier: AGPL-3.0-only
 
+// reflect-metadata first, as in the app shell: tsyringe (plant.ts's DI) refuses to load without it.
+import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
 import { LEVELS, exitReachable, parseLevel } from './maps.js';
 import { machineState, normDpe, parseConfig } from './plant.js';

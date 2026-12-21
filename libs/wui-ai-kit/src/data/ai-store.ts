@@ -14,6 +14,7 @@
  *    we still best-effort ensure it so the config UI works even before then.
  */
 import { OaRxJsApi } from '@etm-professional-control/oa-rx-js-api';
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
 import { firstValueFrom } from 'rxjs';
 import { container } from 'tsyringe';
 import { AI_MSG, localize } from '../i18n.js';
@@ -265,7 +266,8 @@ async function ensureConfigDp(): Promise<void> {
     .then((res) => res.ok)
     .catch(() => false);
   if (!created) {
-    await ignoreFailure(fetch(CHANGE_TYPE_URL, jsonPost({ typeName: CONFIG_TYPE, structure })));
+    // The WebUI token: dptype/change is role-checked server-side (para:edit-types).
+    await ignoreFailure(fetch(CHANGE_TYPE_URL, withAuth(jsonPost({ typeName: CONFIG_TYPE, structure }))));
   }
   await ignoreFailure(fetch(CREATE_DP_URL, jsonPost({ dpName: CONFIG_DP, dpType: CONFIG_TYPE })));
 }

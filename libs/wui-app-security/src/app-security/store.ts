@@ -17,6 +17,7 @@ import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang
 import { firstValueFrom } from 'rxjs';
 import { container } from 'tsyringe';
 import { AuditTrailWriter } from '@visuelconcept-winccoa/wui-kit/data/audit-trail.js';
+import { authHeaders } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
 import {
   APP_SECURITY_TYPE,
   appSecurityDp,
@@ -27,8 +28,20 @@ import {
   type AppRoleDeclaration
 } from '@visuelconcept-winccoa/wui-kit/data/app-security.js';
 
-const DP_SET_URL = '/api/para/dp/set';
+/** The only writer of the assignments (role app-security/manage, checked server-side). */
+const ASSIGNMENTS_URL = '/api/app-security/assignments';
 const GROUPS_URL = '/api/app-security/groups';
+
+/** How a save ended: written, or why not. */
+export type SaveResult = 'ok' | 'forbidden' | 'lockout' | 'unknown-identity' | 'failed';
+
+/** The backend's refusal, as a SaveResult. */
+async function refusalOf(res: Response): Promise<SaveResult> {
+  if (res.status === 409) return 'lockout';
+  if (res.status === 401) return 'unknown-identity';
+  if (res.status === 403) return 'forbidden';
+  return 'failed';
+}
 
 /**
  * Aggregated per-module role catalog — served (dev) / emitted (build) at the
@@ -226,29 +239,33 @@ export class AppSecurityStore {
     }
   }
 
-  /** Persist one module's assignments (audited: one UPDATE row per save). */
-  async saveAssignments(entry: ModuleEntry, next: AppRoleAssignments): Promise<boolean> {
+  /**
+   * Persist one module's assignments through `POST /api/app-security/assignments` —
+   * their only writer, which checks `manage` and the anti-lockout server-side (the
+   * PARA API refuses them). Audited: one UPDATE row per save. Offline (demo catalog),
+   * kept in memory; a write that fails is never pretended done.
+   */
+  async saveAssignments(entry: ModuleEntry, next: AppRoleAssignments): Promise<SaveResult> {
     const oldJson = JSON.stringify(entry.assignments);
-    const newJson = JSON.stringify(next);
-    if (oldJson === newJson) return true;
+    if (oldJson === JSON.stringify(next)) return 'ok';
     if (this.offline) {
       entry.assignments = next;
-      return true;
+      return 'ok';
     }
     try {
-      const res = await fetch(DP_SET_URL, {
+      const res = await fetch(ASSIGNMENTS_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dpeName: `${appSecurityDp(entry.module)}.assignments`, value: newJson })
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ module: entry.module, assignments: next })
       });
-      if (!res.ok) return false;
-      void this.audit.write({ action: 'UPDATE', item: appSecurityDp(entry.module), oldval: oldJson, newval: newJson });
-      entry.assignments = next;
-      return true;
+      if (!res.ok) return refusalOf(res);
+      const body = (await res.json().catch(() => ({}))) as { assignments?: AppRoleAssignments };
+      const written = body.assignments ?? next;
+      void this.audit.write({ action: 'UPDATE', item: appSecurityDp(entry.module), oldval: oldJson, newval: JSON.stringify(written) });
+      entry.assignments = written;
+      return 'ok';
     } catch {
-      this.offline = true;
-      entry.assignments = next;
-      return true;
+      return 'failed';
     }
   }
 

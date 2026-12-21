@@ -1,4 +1,18 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest';
+
+// photo-booth sends the WebUI token (withAuth of wui-kit): no shell here. The shell's services that
+// dp-link reaches (itself, wui-kit's stores) are stubbed: the real ones declare themselves to tsyringe.
+vi.mock('@wincc-oa/wui-iam-data/token-service.js', () => ({ TokenService: class {} }));
+vi.mock('@wincc-oa/wui-iam-data/user-service.js', () => ({ WuiUserService: class {} }));
+vi.mock('@wincc-oa/wui-data-selector-data/wui-dpe/wui-dpe.service.js', () => ({ WuiDpeService: class {} }));
+vi.mock('tsyringe', () => ({
+  container: {
+    resolve: () => {
+      throw new Error('no shell');
+    }
+  }
+}));
 import { machineState, lightForced, parseConfig, boundDpes } from './bindings.js';
 import { CELL, ROAD_WIDTH, generateCity, nearestRoadPoint, onRoad } from './city.js';
 import { cancelIfRepaired, newDelivery, newIntervention, stepMission } from './missions.js';

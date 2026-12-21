@@ -24,6 +24,7 @@ import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
 import { hasRole$ } from '@visuelconcept-winccoa/wui-kit/data/app-security.js';
 import { AuditTrailWriter } from '@visuelconcept-winccoa/wui-kit/data/audit-trail.js';
 import { DpSingleJsonStore } from '@visuelconcept-winccoa/wui-kit/data/dp-single-json-store.js';
+import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
 import { AUDIT_DP, AUDIT_ITEM_TYPE } from './audit.js';
 import { leaderboard, type GameResult } from './results.js';
 import { gameStats, resultsCsv } from './stats.js';
@@ -75,7 +76,7 @@ export class WuiCityDriveAdmin extends LitElement {
   private async refresh(): Promise<void> {
     this.log = await this.store.load().catch(() => []);
     this.offline = this.store.offline;
-    this.photos = await fetch(STATS_URL, { cache: 'no-store' })
+    this.photos = await fetch(STATS_URL, withAuth({ cache: 'no-store' }))
       .then((r) => (r.ok ? (r.json() as Promise<PhotoStats>) : null))
       .catch(() => null);
   }

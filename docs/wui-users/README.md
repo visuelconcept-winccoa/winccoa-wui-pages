@@ -47,6 +47,12 @@ page ─HTTP─▶ /api/users (role gate, who asks) ─vRPC─▶ usersService (
 - Permission level *L* (1..32) is bit *L−1* of WinCC OA's `bit32`
   (`userMan.ctl`, `getUserPermissionForArea`). The page sends 32 booleans,
   level 1 first.
+- **A new group has level 1**, WinCC OA's minimum permission (`getUserPermission(1)`):
+  a user none of whose groups has it cannot log in. The group dialog starts with
+  it ticked (it can be unticked), and an AD group import gives it to each group
+  created. The vendor classes (`GroupSelect::saveGroups`, `UpdateUserGroups`)
+  create groups with no bit at all. Application Security roles are separate:
+  they do not replace this bit.
 - A new user or group gets its id only once saved. Its groups, domains and
   members are therefore assigned in a second save, as `importADGroupUsers.ctl` and
   `UserSelect::saveUsers` do. If the second save is refused, the object stays
@@ -101,8 +107,9 @@ Open to every user until an admin assigns groups in `/app-security`.
 | `configure` | authentication method; automatic import: mode, interval, groups, *Run now* |
 
 The backend checks the same roles (`requireRole` of the shared
-`appSecurityGuard.ts`) on the webserver session's user. That user is also the
-one written in the audit trail.
+`appSecurityGuard.ts`) on the user of the WebUI token the page sends
+(`withAuth()` of wui-kit, since 0.1.1), else the webserver session's user. That
+user is also the one written in the audit trail.
 
 ## Audit
 

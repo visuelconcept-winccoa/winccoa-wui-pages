@@ -12,7 +12,7 @@ import { LitElement, css, html, nothing, type CSSResult, type PropertyValues, ty
 import { customElement, property, state } from 'lit/decorators.js';
 import { dialogCore } from '@visuelconcept-winccoa/wui-kit/ui/dialog-styles.js';
 import { MSG, fill, localize, localizeDir } from '../i18n.js';
-import { byName, changedFields, emptyBits, isValidName, memberIds, normalizeBits, toggleId } from '../model.js';
+import { byName, changedFields, isValidName, memberIds, newGroupBits, normalizeBits, toggleId } from '../model.js';
 import type { GroupArea, OaArea, OaGroup, OaUser, PermissionBits, WriteIntent } from '../types.js';
 import './us-bits.js';
 
@@ -33,7 +33,8 @@ export class UsGroupDialog extends LitElement {
   @state() private name = '';
   @state() private fullName = '';
   @state() private comment = '';
-  @state() private permissions: PermissionBits = emptyBits();
+  /** A new group starts with level 1, without which its members cannot log in. */
+  @state() private permissions: PermissionBits = newGroupBits();
   @state() private groupAreas: GroupArea[] = [];
   @state() private members: number[] = [];
 

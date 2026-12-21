@@ -3,6 +3,14 @@
 
 # Changelog — @visuelconcept-winccoa/wui-fleet-core
 
+## 0.3.7 — unreleased
+
+Requires wui-kit `^0.1.3`.
+
+- **Who calls**: the FleetStore's writes (`/api/fleet` of fleet-closures, else PARA) and its type upgrades
+  (`/api/para/dptype/change`) carry the logged-in user's WebUI token (`withAuth()` of wui-kit), so the role
+  checks of those routes know the user.
+
 ## 0.3.6 — unreleased
 
 - **Live values: the server's messages out of shape left out** (`isDpEmission`): OaRxJsApi's `dpConnect` passes the
