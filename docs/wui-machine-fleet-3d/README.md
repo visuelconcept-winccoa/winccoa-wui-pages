@@ -25,6 +25,10 @@ Since 0.2, other modules can embed **one atelier's 3D view**, display only, with
 (`@visuelconcept-winccoa/wui-machine-fleet-3d/fleet-view.js`), and list the ateliers for a picker
 through `GET /api/ai/fleet/workshops` (role `view`) — see [EMBEDDING.md](EMBEDDING.md).
 
+Machine models made in Blender (GLB, a few KB each, recoloured, with a state light and a run animation)
+are loaded at run time — from a `dp:` resource or a URL of the web server, never from the package: how to
+make one in [BLENDER-MODELS.md](BLENDER-MODELS.md).
+
 npm package, deployed with **wui-toolkit** (the `wui` CLI): the shared kits
 (`wui-kit`, `wui-fleet-core`, `wui-ai-kit`, `wui-alarms-core`) come as its npm
 dependencies, and the page is built against the target's own import map, so the

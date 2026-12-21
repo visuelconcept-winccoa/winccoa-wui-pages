@@ -64,6 +64,7 @@ import {
 } from '../i18n.js';
 import { AtelierEditLock, remoteChange, stamped, type LockHolder } from '../data/atelier-lock.js';
 import { uniqueName } from '../symbol-names.js';
+import { BUILDING_KIT_BASE } from '../scene/building-kit.js';
 import { SceneController } from '../scene/scene-controller.js';
 import type { OtherSymbol, SymbolImport } from './mf-symbol-wizard.js';
 import { applyImport } from '../symbol-import.js';
@@ -178,6 +179,12 @@ const REFS_WAIT_MS = 10_000;
 const OWN_WRITE_MS = 15_000;
 /** Delay (ms) after the last camera move before the viewer's camera is remembered: a glide (900 ms) has ended. */
 const VIEW_SAVE_DELAY_MS = 1200;
+/**
+ * Live values re-render the view — counts, filter bar, machine list, detail card — at most this often: a value
+ * a second for each of 1000 machines re-rendered it, and went over the 1000 machines, a thousand times a second.
+ * The 3D scene gets each value at once (and draws them at its own pace).
+ */
+const LIVE_RENDER_MS = 200;
 const ORBIT_STEP = 0.26;
 const TILT_STEP = 0.18;
 const ZOOM_IN = 0.85;
@@ -350,6 +357,8 @@ export class MfAtelierView extends LitElement {
    */
   private refValues = new Map<string, string>();
   private resubscribeTimer = 0;
+  /** A re-render for live values is due (LIVE_RENDER_MS). */
+  private liveRenderTimer = 0;
   /** Values received for each machine's state (winccoa-fra-msp-stma#339): its inputs by key, its cause sources by rank. */
   private liveInputs = new Map<string, Record<string, unknown>>();
   private liveCauses = new Map<string, unknown[]>();
@@ -500,6 +509,8 @@ export class MfAtelierView extends LitElement {
     );
     const store = this.store;
     if (store) this.scene.setResourceResolver((ref) => store.readResourceDataUrl(ref));
+    // The Blender building kit, when the web server serves it (else the procedural building).
+    this.scene.setBuildingKit(BUILDING_KIT_BASE);
     this.scene.setOnMachineMove((id, x, z) => this.onMachineMove(id, x, z));
     this.scene.setOnMarkerMove((id, x, z) => this.onMarkerMove(id, x, z));
     this.scene.setOnMarkerPick((id, sx, sy) => this.openPinEdit(id, sx, sy));
@@ -549,6 +560,8 @@ export class MfAtelierView extends LitElement {
     this.saveTimer = 0;
     clearTimeout(this.resubscribeTimer);
     this.resubscribeTimer = 0;
+    clearTimeout(this.liveRenderTimer);
+    this.liveRenderTimer = 0;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     cancelAnimationFrame(this.reframeFrame);
@@ -2296,9 +2309,19 @@ export class MfAtelierView extends LitElement {
         if (this.applyDpValue(target, data.value[i])) touched = true;
       }
     }
-    // New array reference so the machine-list drawer (mf-config-panel) and the
-    // detail card re-render with the updated in-place state / KPI values.
-    if (touched) this.machines = [...this.machines];
+    if (touched) this.scheduleLiveRender();
+  }
+
+  /**
+   * A new array reference, at most every LIVE_RENDER_MS, so the counts, the filter bar, the machine-list drawer
+   * (mf-config-panel) and the detail card re-render with the updated in-place state / KPI values.
+   */
+  private scheduleLiveRender(): void {
+    if (this.liveRenderTimer) return;
+    this.liveRenderTimer = window.setTimeout(() => {
+      this.liveRenderTimer = 0;
+      this.machines = [...this.machines];
+    }, LIVE_RENDER_MS);
   }
 
   private applyDpValue(target: DpTarget, raw: unknown): boolean {

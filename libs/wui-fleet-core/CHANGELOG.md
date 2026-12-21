@@ -3,6 +3,13 @@
 
 # Changelog — @visuelconcept-winccoa/wui-fleet-core
 
+## 0.3.5 — unreleased
+
+- **Demo atelier with its machine models**: each machine of `DEMO_ATELIER` names the model of its family
+  (`familyGlbUrl`) — `dp:MachineFleet3D_Glb_demo_<model>` (`DEMO_MODEL_DP_PREFIX`), graphics-catalogue resources
+  made in Blender (winccoa-wui-pages docs/wui-machine-fleet-3d/blender/models/demo/). A project without them keeps
+  the procedural models (Machine Fleet 0.11.0).
+
 ## 0.3.4 — 2026-12-18
 
 - **Lots checked by subscribing, not by reading** (winccoa-wui-pages#109, `live-dps.ts`): `connectChecked` opens the lots

@@ -20,6 +20,7 @@
     "machines": [
       {
         "id": "four-600",
+        "familyGlbUrl": "dp:MachineFleet3D_Glb_demo_four-600",
         "name": "FOUR 600T",
         "type": "four",
         "variant": 600,
@@ -46,6 +47,7 @@
       },
       {
         "id": "four-300",
+        "familyGlbUrl": "dp:MachineFleet3D_Glb_demo_four-300",
         "name": "FOUR 300T",
         "type": "four",
         "variant": 300,
@@ -65,6 +67,7 @@
       },
       {
         "id": "robot-mag-1",
+        "familyGlbUrl": "dp:MachineFleet3D_Glb_demo_robot",
         "name": "ROBOT MAG 1",
         "type": "robot",
         "process": "soudage",
@@ -96,6 +99,7 @@
       },
       {
         "id": "positionneur-1",
+        "familyGlbUrl": "dp:MachineFleet3D_Glb_demo_positionneur",
         "name": "POSITIONNEUR 1",
         "type": "positionneur",
         "process": "soudage",
@@ -127,6 +131,7 @@
       },
       {
         "id": "tour-1",
+        "familyGlbUrl": "dp:MachineFleet3D_Glb_demo_tour-l",
         "name": "TOUR CN L",
         "type": "tour",
         "variant": "L",
@@ -162,6 +167,7 @@
       },
       {
         "id": "fraiseuse-1",
+        "familyGlbUrl": "dp:MachineFleet3D_Glb_demo_fraiseuse",
         "name": "FRAISEUSE",
         "type": "fraiseuse",
         "x": 28,
@@ -196,6 +202,7 @@
       },
       {
         "id": "scie-1",
+        "familyGlbUrl": "dp:MachineFleet3D_Glb_demo_scie",
         "name": "SCIE",
         "type": "scie",
         "x": 78,
@@ -230,6 +237,7 @@
       },
       {
         "id": "brocheuse-1",
+        "familyGlbUrl": "dp:MachineFleet3D_Glb_demo_brocheuse",
         "name": "BROCHEUSE",
         "type": "brocheuse",
         "x": 78,
@@ -264,6 +272,7 @@
       },
       {
         "id": "ressuage-1",
+        "familyGlbUrl": "dp:MachineFleet3D_Glb_demo_ressuage",
         "name": "TABLE RESSUAGE",
         "type": "ressuage",
         "x": 70,

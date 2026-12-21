@@ -253,6 +253,9 @@ export class LabelManager {
     running: (key) => this.stateDefs.find((s) => s.key === key)?.running ?? key === 'ok'
   };
 
+  /** Asks the scene for a frame when the bubbles change on their own (a delayed hide); the scene renders on demand. */
+  onRedraw: (() => void) | null = null;
+
   /** Fired when the pointer enters a machine's bubble or dot (its id), and leaves it (null). */
   onHover: ((id: string | null) => void) | null = null;
   /**
@@ -405,6 +408,7 @@ export class LabelManager {
       clearTimeout(this.overTimer);
       this.overTimer = setTimeout(() => {
         if (this.overId === machine.id) this.overId = null;
+        this.onRedraw?.();
       }, HOVER_HIDE_MS);
       this.onHover?.(null);
     };

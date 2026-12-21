@@ -3,6 +3,65 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
+## 0.11.1 — unreleased
+
+The 3D view lighter with hundreds of machines (measured on 1000 machines and live values at 100 to 3000 changes a
+second: 85 % of the page's time went to drawing):
+
+- **Run animations at 30 frames a second**, not 60, and only for the 100 nearest machines in view; the others hold
+  their pose, their state light still shows the state. A view where no machine in sight produces draws nothing.
+- **No shadow drawn again for the animations**: the moving parts keep the shadow of where they stood; the shadow
+  follows the camera and the scene as before. The shadow pass drawn every second animation frame is gone.
+- **Live values drawn 10 times a second at most**: state lights and bubbles follow the datapoints, however fast
+  they change, without a frame per value.
+- **Bubbles laid out only when needed**: when the camera, the values or the pointer change, not at each animation
+  frame.
+- **Machines placed once**: their parts' positions are computed when they are placed (or moved, tilted), not at
+  every frame; only the parts a run animation moves are.
+- **The view no longer re-renders for each value**: the counts, the filter bar, the machine list and the detail card
+  follow the live values 5 times a second; each value re-rendered them (and went over every machine), and drew the
+  shadow again — a thousand times a second with 1000 machines.
+- **One state light for all**: the machines share the light's geometry, and one material per state colour.
+
+## 0.11.0 — unreleased
+
+The 3D view lighter and the building readable, and machine models made in Blender (docs/wui-machine-fleet-3d/BLENDER-MODELS.md):
+
+- **Rendering on demand**: the view draws a frame only when something changes (camera, size, pointer over the
+  view, live values, filters, edit…), and at most 60 times a second while a machine plays its run animation; an
+  idle view draws nothing (it drew at the screen's rate, 60–144 times a second).
+- **Shadows framed and drawn when needed**: the sun's shadow covers the building and its machines, not a fixed
+  360 m square, with a 2048² map (sharper); it is drawn again only when the scene or the camera changed, or 30
+  times a second while machines move.
+- **Building opaque, faded in a gradient**: walls, gables and roof in ribbed cladding; what stands between the
+  camera and the point looked at — cladding, columns and trusses alike — fades from full at the bottom to gone at
+  the top, the back walls and the structure behind stay whole; the roof fades in front, and as a whole once the
+  camera is above the eaves. The building is merged into one mesh per material (a few draw calls whatever its
+  size).
+- **Roof slopes fixed**: the roof panels were turned flat in their own plane instead of pitched, and the rafters
+  formed an inverted V (shed and monoslope roofs).
+- **GLB models shared**: a model shown by several machines is loaded and parsed once per view; the machines share
+  its geometry and materials.
+- **Blender conventions**: in a GLB, the material `mf-accent` takes the machine's colour, an empty `mf-led` gets
+  the state light (colour of the state), the animation `mf-run` plays while the machine produces. Guide, example
+  script and compressor (`glbpack.py`) in docs/wui-machine-fleet-3d/ — the models are not part of the package.
+- **Lighting**: image-based (neutral room) + hemisphere + sun, so PBR models read right; the ambient, rim and fill
+  lights are gone.
+- **Building kit made in Blender (optional)**: when the web server serves it (`/data/dashboard-wc/machine-fleet-3d/building/`:
+  `frame.glb`, `clad-normal.png`, `clad-ao.png`, 9 KB in all), a shed-roof building takes its modelled steel frame —
+  posts, lattice trusses, purlins, gutters, in five draw calls whatever the size — and its cladding the ribs' baked
+  relief and occlusion. Without these files, the procedural building as before. Not part of the package.
+- **Demonstration atelier in Blender models**: each machine of the demo names the model of its family
+  (`familyGlbUrl`, wui-fleet-core 0.3.5) — `dp:MachineFleet3D_Glb_demo_<model>`, nine resources of the graphics
+  catalogue (two furnaces, robot, positioner, lathe, mill, band saw, broaching machine, penetrant-test line), each
+  with its run cycle. The GLBs are in docs/wui-machine-fleet-3d/blender/models/demo/ (`demo_models.py`), never in
+  the package; `wui dev` serves them through the site's mock. A project shows them once it has these resources.
+- **A missing family model keeps the machine as it is**: when the resource named by `familyGlbUrl` does not exist,
+  the machine keeps its procedural model (it became a cabinet); a model of its own (`type` 'glb') that is missing
+  still gives a cabinet.
+
+Requires wui-fleet-core `^0.3.5`.
+
 ## 0.10.0 — 2026-12-18
 
 Requires wui-fleet-core `^0.3.4`.
