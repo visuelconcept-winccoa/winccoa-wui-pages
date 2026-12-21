@@ -18,7 +18,7 @@
  * - **One subscription per group** (`GroupedFollow`, winccoa-wui-pages#109), e.g. per machine: a change sends the
  *   values of its group only, and a group whose datapoints did not change stays open when the others are redone.
  */
-import { EMPTY, Observable, Subscription, catchError, defer, merge, tap } from 'rxjs';
+import { EMPTY, Observable, Subscription, catchError, defer, filter, merge, tap } from 'rxjs';
 
 /** Most datapoints a single `dpConnect` is given. */
 export const DP_CONNECT_MAX = 100;
@@ -27,6 +27,18 @@ export const DP_CONNECT_MAX = 100;
 export interface DpEmission {
   dp: string[];
   value: unknown[];
+}
+
+/**
+ * An emission in the shape announced (`dp` and `value` arrays). OaRxJsApi's `dpConnect` passes the server message's
+ * `data` on as it is, and a real WinCC OA also sends some that are not in that shape: every consumer that folds `dp`
+ * by position threw on them (winccoa-fra-msp-stma: thousands of errors on the fleet overview). They carry no value of
+ * a datapoint, and are left out here, for every page at once.
+ */
+export function isDpEmission(e: unknown): e is DpEmission {
+  if (typeof e !== 'object' || e === null) return false;
+  const { dp, value } = e as Partial<DpEmission>;
+  return Array.isArray(dp) && Array.isArray(value);
 }
 
 /** The part of OaRxJsApi these subscriptions use. */
@@ -56,6 +68,7 @@ export interface ConnectLotsOptions {
 export function connectLots(api: DpConnectApi, dps: readonly string[], answer: boolean, options: ConnectLotsOptions = {}): Observable<DpEmission> {
   const streams = lots([...new Set(dps)], options.max).map((lot) =>
     defer(() => api.dpConnect(lot, answer)).pipe(
+      filter(isDpEmission),
       catchError((err: unknown) => {
         options.onError?.(lot, err);
         return EMPTY;
@@ -190,6 +203,8 @@ function checkedLot(api: DpConnectApi, lot: string[], answer: boolean, options: 
     }
     let answered = false;
     return source.pipe(
+      // A message out of shape is no answer: a lot refused afterwards is still cut in two.
+      filter(isDpEmission),
       tap(() => {
         answered = true;
       }),

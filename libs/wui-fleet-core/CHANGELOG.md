@@ -3,6 +3,14 @@
 
 # Changelog — @visuelconcept-winccoa/wui-fleet-core
 
+## 0.3.6 — unreleased
+
+- **Live values: the server's messages out of shape left out** (`isDpEmission`): OaRxJsApi's `dpConnect` passes the
+  message's `data` on as it is, and a real WinCC OA also sends some that are not `{ dp: [], value: [] }`.
+  `connectLots` and `connectChecked` (so `followShared`, `SharedFollowSet` and `GroupedFollow`) no longer pass them
+  on: every consumer that folds `dp` by position threw on them — thousands of errors on the Machine Fleet overview
+  of a site with 4200 machines. Such a message is no answer either: a lot refused after one is still cut in two.
+
 ## 0.3.5 — unreleased
 
 - **Demo atelier with its machine models**: each machine of `DEMO_ATELIER` names the model of its family

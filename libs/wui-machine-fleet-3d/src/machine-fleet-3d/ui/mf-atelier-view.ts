@@ -34,7 +34,7 @@ import { RouterEvent } from '@wincc-oa/wui-models/events/router-event.js';
 import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
-import { Subscription, firstValueFrom } from 'rxjs';
+import { Subscription, filter, firstValueFrom } from 'rxjs';
 import { container } from 'tsyringe';
 import {
   buildDashboardSettings,
@@ -47,7 +47,7 @@ import type { FleetStore } from '../data/fleet-store.js';
 import { authHeaders } from '../data/fleet-api.js';
 import { loadSiteSymbols, type SiteSymbols } from '../data/site-symbols.js';
 import { lineTable, translatedValue } from '@visuelconcept-winccoa/wui-fleet-core/lookup.js';
-import { GroupedFollow, SharedFollowSet } from '@visuelconcept-winccoa/wui-fleet-core/live-dps.js';
+import { GroupedFollow, SharedFollowSet, isDpEmission } from '@visuelconcept-winccoa/wui-fleet-core/live-dps.js';
 import { persistedAtelier } from '@visuelconcept-winccoa/wui-fleet-core/persisted.js';
 import { livePlan, type DpTarget } from '../live-plan.js';
 import {
@@ -1431,7 +1431,8 @@ export class MfAtelierView extends LitElement {
       // The time of the atelier's last write, not the atelier (winccoa-wui-pages#109): its document, ~200 kB, came at
       // opening and again at every save, this view's own included, in every open view. It is read for a save made
       // elsewhere only.
-      this.atelierSub = api.dpConnect([`MachineFleet3D_${this.atelier.id}.json:_online.._stime`], false).subscribe({
+      // Only a value of the datapoint: the server's other messages are no save (wui-fleet-core isDpEmission).
+      this.atelierSub = api.dpConnect([`MachineFleet3D_${this.atelier.id}.json:_online.._stime`], false).pipe(filter(isDpEmission)).subscribe({
         next: () => void this.onAtelierWritten(api, lock.client),
         error: () => {
           // Live channel dropped: no word of others' saves until it is back.

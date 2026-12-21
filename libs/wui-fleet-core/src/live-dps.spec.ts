@@ -73,6 +73,17 @@ describe('connectLots', () => {
     ]);
   });
 
+  it('leaves out the messages that are not { dp, value } arrays (a real server sends some)', () => {
+    const { api, connects } = fakeApi();
+    const seen: DpEmission[] = [];
+    connectLots(api, names(2), true).subscribe((e) => seen.push(e));
+    for (const odd of [{}, { value: [1] }, { dp: 'P0.value', value: 1 }, null, true]) {
+      connects[0].feed.next(odd as unknown as DpEmission);
+    }
+    connects[0].feed.next({ dp: ['P0.value'], value: [3] });
+    expect(seen).toEqual([{ dp: ['P0.value'], value: [3] }]);
+  });
+
   it('a lot in error ends alone, the others go on, and the error is reported with its lot', () => {
     const { api, connects } = fakeApi();
     const errors: string[][] = [];
@@ -248,6 +259,19 @@ describe('connectChecked (winccoa-wui-pages#109)', () => {
     const live = connects.find((c) => !c.refused && c.dps.includes('P7.value'));
     live?.feed.next({ dp: ['P7.value'], value: [1] });
     expect(seen).toEqual(['P7.value']);
+  });
+
+  it('leaves out the messages out of shape, which are no answer: a lot refused after one is still cut in two', () => {
+    const { api, connects } = fakeApi();
+    const seen: DpEmission[] = [];
+    const missing: string[] = [];
+    connectChecked(api, names(2), true, { onMissing: (dps) => missing.push(...dps) }).subscribe((e) => seen.push(e));
+    connects[0].feed.next({} as unknown as DpEmission);
+    connects[0].feed.error(new Error('P1.value does not exist'));
+    expect(seen).toEqual([]);
+    // Cut in two: each half opened anew.
+    expect(connects.slice(1).map((c) => c.dps)).toEqual([['P0.value'], ['P1.value']]);
+    expect(missing).toEqual([]);
   });
 
   it('does not cut a lot that fails once it has answered (channel dropped): it ends with onError', () => {
