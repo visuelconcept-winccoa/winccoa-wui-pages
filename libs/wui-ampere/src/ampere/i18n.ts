@@ -52,7 +52,12 @@ export const MSG = {
     generateDemo: ml('Generate demo networks', 'Générer des réseaux de démonstration', 'Demo-Netze erzeugen'),
     missing: ml('Network not found.', 'Réseau introuvable.', 'Netz nicht gefunden.'),
     backToList: ml('Back to the list', 'Retour à la liste', 'Zurück zur Liste'),
-    importFailed: ml('Import failed.', 'Import échoué.', 'Import fehlgeschlagen.')
+    importFailed: ml('Import failed.', 'Import échoué.', 'Import fehlgeschlagen.'),
+    viewForbidden: ml(
+      'You are not allowed to view this page.',
+      'Vous n’êtes pas autorisé à consulter cette page.',
+      'Sie dürfen diese Seite nicht ansehen.'
+    )
   },
   table: {
     name: ml('Name', 'Nom', 'Name'),

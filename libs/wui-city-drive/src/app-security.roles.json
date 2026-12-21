@@ -28,15 +28,6 @@
         "fr.utf8": "Ouvrir la salle de contrôle (/city-drive/control) : la carte des joueurs en direct, l'usine, la météo et les alertes des joueurs recherchés (les acquitter demande aussi le droit d'écriture WinCC OA).",
         "de.utf8": "Den Leitstand öffnen (/city-drive/control): Live-Karte der Spieler, Anlage, Wetter und Alarme gesuchter Spieler (Quittieren erfordert zusätzlich das WinCC OA-Schreibrecht)."
       }
-    },
-    {
-      "id": "configure",
-      "label": { "en_US.utf8": "Configure the bindings", "fr.utf8": "Configurer les liaisons", "de.utf8": "Verknüpfungen konfigurieren" },
-      "description": {
-        "en_US.utf8": "Change which datapoints drive the city (CityDrive_Config).",
-        "fr.utf8": "Choisir les datapoints qui pilotent la ville (CityDrive_Config).",
-        "de.utf8": "Festlegen, welche Datenpunkte die Stadt steuern (CityDrive_Config)."
-      }
     }
   ]
 }

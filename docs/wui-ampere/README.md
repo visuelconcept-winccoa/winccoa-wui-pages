@@ -158,6 +158,18 @@ datapoint element and are formatted with the configured unit + decimals.
 (Struct `name` + `json`) per network, auto-created via the PARA REST API, with a
 GxP audit trail (`AuditTrail_Ampere`) and an offline in-memory demo fallback.
 
+## Roles (Application Security, module `ampere`)
+
+Open to every user until an admin assigns groups in `/app-security`
+(`src/app-security.roles.json`):
+
+| Role | Gives |
+| --- | --- |
+| `view` | the page: the networks, their live values (also on a Mosaic tile). Without it the page says so and reads nothing (since 0.1.4). |
+| `edit` | the edit mode: draw and modify the diagrams and their bindings. |
+
+The module has no backend route of its own: both roles are gated in the page.
+
 ## Notes / caveats
 
 - Energisation is **derived, never stored** — only the datapoint *bindings* are

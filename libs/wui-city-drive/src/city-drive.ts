@@ -18,8 +18,8 @@
  * - game: three.js + bloom (city-drive/world.ts), driven by city-drive/game.ts; HUD in iX;
  * - datapoints: city-drive/dp-link.ts only; demo mode without a backend (`npx wui dev`).
  *
- * Roles (Application Security): `play` (the page) and `configure` (CityDrive_Config, edited in
- * PARA in V1 — the role is declared so an admin can already restrict it). Registered at
+ * Roles (Application Security): `play` (the page), `admin`, `control`; CityDrive_Config is edited
+ * in PARA, under PARA's own roles. Registered at
  * `/city-drive` (component `wui-city-drive`). Three.js is bundled into this page.
  */
 import '@wincc-oa/wui-ix-wrappers/wui-content-header/wui-content-header.js';

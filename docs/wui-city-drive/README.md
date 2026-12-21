@@ -205,7 +205,9 @@ user of each row is the WinCC OA user logged on at the game station.
 ## Roles (Application Security)
 
 - `play`: the page (and one's own telemetry). Without it, a notice replaces the game.
-- `configure`: declared for `CityDrive_Config` (edited in PARA in V1).
+- `CityDrive_Config` is edited in PARA: `para/edit-values` restricts it. The `configure` role
+  declared until 0.16.0 locked nothing (no check here, none in PARA) and was removed; an
+  assignment of it is shown as stale in `/app-security`, for the admin to drop.
 - `admin`: the admin page — statistics, CSV export with the players' emails, ranking reset.
 - `control`: the control room (acknowledging also needs the WinCC OA write permission).
 - The photo booth saves with `play` (`POST /api/city-drive/photo`); an IP camera's snapshot

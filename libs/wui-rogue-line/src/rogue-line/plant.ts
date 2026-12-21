@@ -4,7 +4,7 @@
 /**
  * Rogue Line — the plant behind the game: which datapoint each machine of the levels follows.
  *
- * Read from `RogueLine_Config.json` (edited in PARA; role `configure`):
+ * Read from `RogueLine_Config.json` (edited in PARA, under PARA's roles):
  *
  * ```json
  * { "machines": [{ "id": 1, "dpe": "Line1.Press.State", "run": [1], "fault": [2, 3] }] }

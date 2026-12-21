@@ -3,6 +3,12 @@
 
 # Changelog — @visuelconcept-winccoa/wui-rogue-line
 
+## 0.1.1 — unreleased
+
+- **Role `configure` removed**: it was declared for `RogueLine_Config`, which is edited in PARA,
+  and nothing checked it — assigned in `/app-security`, it locked nothing. `para/edit-values`
+  restricts that datapoint. An existing assignment is shown as stale in `/app-security`.
+
 ## 0.1.0 — 2026-11-22
 
 - First version: an original retro first-person maintenance game, route `/rogue-line`. No
