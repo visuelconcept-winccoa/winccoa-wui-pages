@@ -23,7 +23,7 @@ import { WuiUserService } from '@wincc-oa/wui-iam-data/user-service.js';
 import { DpSingleJsonStore } from '@visuelconcept-winccoa/wui-kit/data/dp-single-json-store.js';
 import { withAuth } from '@visuelconcept-winccoa/wui-kit/data/auth.js';
 import { Subscription, firstValueFrom } from 'rxjs';
-import { container } from 'tsyringe';
+import { container, type InjectionToken } from 'tsyringe';
 import { boundDpes, lightForced, machineState, parseConfig, type DriveConfig, type MachineState } from './bindings.js';
 import type { Telemetry } from './game.js';
 import { carPose, spawnTraffic, stepTraffic, type TrafficCar } from './traffic.js';
@@ -598,7 +598,7 @@ function emptyPlayer(dp: string): RemotePlayer {
   return { dp, nickname: '', vehicle: 'coupe', color: 'info', x: 0, z: 0, heading: 0, speed: 0, score: 0, mission: '', updatedAt: 0 };
 }
 
-function resolve<T>(token: new (...args: never[]) => T): T | null {
+function resolve<T>(token: InjectionToken<T>): T | null {
   try {
     return container.resolve<T>(token);
   } catch {

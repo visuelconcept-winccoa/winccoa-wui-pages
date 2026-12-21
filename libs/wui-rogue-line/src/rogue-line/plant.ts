@@ -24,7 +24,7 @@
 import { OaRxJsApi } from '@etm-professional-control/oa-rx-js-api';
 import { DpSingleJsonStore } from '@visuelconcept-winccoa/wui-kit/data/dp-single-json-store.js';
 import { Subscription } from 'rxjs';
-import { container } from 'tsyringe';
+import { container, type InjectionToken } from 'tsyringe';
 import { demoMachineState, type MachineState } from './sim.js';
 
 export interface MachineBinding {
@@ -102,7 +102,7 @@ interface DpEmission {
   value: unknown[];
 }
 
-function resolve<T>(token: new (...args: never[]) => T): T | null {
+function resolve<T>(token: InjectionToken<T>): T | null {
   try {
     return container.resolve<T>(token);
   } catch {
