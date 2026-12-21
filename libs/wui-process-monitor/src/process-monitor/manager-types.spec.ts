@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { MANAGER_TYPES, managerTypes, optionsHintOf } from './manager-types.js';
 
