@@ -99,18 +99,35 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   clone sharing its geometries, materials and textures (marked `userData.mfShared`, skipped by
   `disposeObject`, freed by the cache when no machine refers to the model any more). Blender conventions:
   material `mf-accent` repainted with `MachineDef.color` (copied per machine), empty `mf-led` gets the
-  state light (colour of the state, disconnected included), animation `mf-run` (else the first) plays while
+  state light (colour of the state, disconnected included; one cylinder geometry for every machine, one
+  material per colour, both shared — 0.11.1), animation `mf-run` (else the first) plays while
   the state is producing. How to make such a model: [BLENDER-MODELS.md](BLENDER-MODELS.md). Models are never
   part of the npm package: `dp:` resource or URL served by the web server.
 - **Rendering on demand** (`scene-controller.ts` `tick`, 0.11.0): a frame is drawn only when the camera's
   pose / projection / canvas size changed (compared at each animation frame — orbit, glides, 2D), when a
   pointer, wheel or key event reaches the view's host (orbit, bubbles, pins), when the API is called
-  (`invalidate()`: live values, filters, edit, states…), or at most 60 times a second while a GLB machine
-  plays `mf-run`. An idle view draws nothing. A change that a frame would not show otherwise must call
-  `invalidate()` (`invalidate(true)` when it moves something that casts a shadow).
+  (`invalidate()`: filters, edit, states…), at most `LIVE_FPS` (10) times a second for live values
+  (`updateMachineLive`, 0.11.1), or at most `ANIM_FPS` (30, 60 before 0.11.1) times a second while a GLB
+  machine in view plays `mf-run`. An idle view draws nothing. A change that a frame would not show
+  otherwise must call `invalidate()` (`invalidate(true)` when it moves something that casts a shadow).
+- **Frame budget** (`scene/render-budget.ts`, 0.11.1 — measured with 1000 machines, 85 % of the page's
+  time went to three.js): a frame that only advances the animations does not lay out the bubbles, pins,
+  billboards and accent lights again (`layoutDirty`, set by `invalidate()`, a camera move, live values);
+  only the `ANIM_BUDGET` (100) nearest animated machines inside the view frustum advance, the others hold
+  their pose (their state light still follows). **Static matrices**: every machine's nodes have
+  `matrixAutoUpdate = false` once placed (`freezeMatrices` in `createMachine`, `placeGlb`,
+  `swapToFallback`); whatever moves a node afterwards composes its matrix — `ModelInstance.advance` the
+  nodes its clip animates, the edit drag the machine, the tilt its `mf-tilt` group, the billboards their
+  card. **A new transform written on a machine's node must call `updateMatrix()`**, or it will not show.
+  The scene, the machines' group and the building are frozen as well: a root composed at each frame makes
+  three.js recompute every world matrix under it. `setFilteredOut` does nothing when the set is unchanged.
+- **Live values in the view** (`ui/mf-atelier-view.ts` `onDpData`, 0.11.1): each value goes to the scene at once
+  (`updateMachineLive`); the view itself (counts, filter bar, machine list, detail card) re-renders at most every
+  `LIVE_RENDER_MS` (200) — the new `machines` reference used to be assigned for each value received.
 - **Shadows** (0.11.0): `shadowMap.autoUpdate = false`; the sun's shadow camera is framed on the building
   and the machines (bounding circle + margin, `fitShadow`), map 2048²; the map is drawn again when the
-  scene changed, when the building fade changed (camera moved), and every second animation frame.
+  scene changed and when the building fade changed (camera moved) — no longer for the animations (0.11.1:
+  the moving parts keep the shadow of where they stood, the shadow pass every second frame is gone).
   Lighting: image-based (`RoomEnvironment` prefiltered once) + hemisphere + sun, exposure 1.0; the former
   ambient, rim and fill lights are gone.
 - **Building** (`scene/building-builder.ts`, `scene/building-fade.ts`, 0.11.0): opaque ribbed cladding

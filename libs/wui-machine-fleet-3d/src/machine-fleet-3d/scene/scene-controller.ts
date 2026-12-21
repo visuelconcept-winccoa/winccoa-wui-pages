@@ -10,10 +10,13 @@
  * and `tick`, scoped to a single instance (no module-level globals).
  *
  * Rendering on demand: a frame is drawn only when something changed — the camera (orbit, glide,
- * 2D), the canvas size, a pointer or the wheel over the view, a call of this API (live data,
- * filters, edit…) — and at most ANIM_FPS times a second while a GLB machine plays its run
- * animation. An idle view draws nothing. The sun's shadow map is framed on the building and its
- * machines, and drawn again only when the scene or the building fade changed.
+ * 2D), the canvas size, a pointer or the wheel over the view, a call of this API (filters, edit…),
+ * live values (at most LIVE_FPS times a second) — and at most ANIM_FPS times a second while a GLB
+ * machine in view plays its run animation. An idle view draws nothing. The sun's shadow map is
+ * framed on the building and its machines, and drawn again only when the scene or the building
+ * fade changed — not for the animations. A frame that only advances the animations leaves the
+ * bubbles where they are. The machines' matrices are composed once, where they are placed
+ * (`render-budget.ts`); only the ANIM_BUDGET nearest machines in view animate.
  */
 import {
   ACESFilmicToneMapping,
@@ -21,8 +24,10 @@ import {
   Color,
   DirectionalLight,
   Fog,
+  Frustum,
   Group,
   HemisphereLight,
+  Matrix4,
   Mesh,
   MeshStandardMaterial,
   type Object3D,
@@ -36,6 +41,7 @@ import {
   Raycaster,
   SRGBColorSpace,
   Scene,
+  Sphere,
   type Texture,
   Vector2,
   Vector3,
@@ -66,6 +72,7 @@ import { type BuildingKit, disposeBuildingKit, loadBuildingKit } from './buildin
 import { disposeObject } from './dispose.js';
 import { ModelCache, type LoadedModel } from './model-cache.js';
 import { ModelInstance } from './model-instance.js';
+import { type Candidate, freezeMatrices, nearestFirst } from './render-budget.js';
 import { LabelManager, type BubblePatch } from './label-manager.js';
 import type { PersonalBubble } from '@visuelconcept-winccoa/wui-fleet-core/bubble-prefs.js';
 import { MarkerPins } from './marker-pins.js';
@@ -91,9 +98,11 @@ const HOVER_MARGIN_PX = 16;
 const MM_TO_M_THRESHOLD = 100;
 const MM_TO_M_SCALE = 0.001;
 /** Frame rate of the machines' run animations (a view with nothing moving draws nothing). */
-const ANIM_FPS = 60;
-/** While animating, the shadow map follows every SHADOW_EVERY animation frame (30 a second). */
-const SHADOW_EVERY = 2;
+const ANIM_FPS = 30;
+/** The machines in view that play their run animation at a frame: the nearest ones; the others hold their pose. */
+const ANIM_BUDGET = 100;
+/** Live values (state light, bubbles) are drawn at most this many times a second, however fast they come. */
+const LIVE_FPS = 10;
 /** Sun direction (from the scene to the sun) and its shadow map. */
 const SUN_DIR = new Vector3(120, 220, 80).normalize();
 const SHADOW_MAP_SIZE = 2048;
@@ -121,12 +130,20 @@ export class SceneController {
   /** States of the atelier: the LED colour and whether a GLB machine plays its run animation. */
   private stateDefs: StateDef[] = BUILTIN_STATES;
   private stateColors: Record<StateColorKey, string> = DEFAULT_STATE_COLOR_MAP;
-  /** On-demand rendering: a frame is due, the shadow map is due, the last animation frame, the last camera pose. */
+  /**
+   * On-demand rendering: a frame is due, the shadow map is due, the bubbles and lights are due (not for an
+   * animation step), live values arrived and when they were last drawn, the last animation step, the last camera pose.
+   */
   private dirty = true;
   private shadowsDirty = true;
+  private layoutDirty = true;
+  private liveDirty = false;
+  private lastLive = 0;
   private lastAnim = 0;
-  private animFrames = 0;
   private poseSignature = '';
+  private readonly frustum = new Frustum();
+  private readonly viewProjection = new Matrix4();
+  private readonly sphere = new Sphere();
   private readonly target = new Vector3();
   private readonly accentPool: PointLight[] = [];
   private readonly raycaster = new Raycaster();
@@ -192,6 +209,10 @@ export class SceneController {
     this.renderer.toneMappingExposure = 1;
 
     this.addLights();
+    // The scene and the machines' group never move: a matrix composed at each frame would make three.js
+    // recompute the world matrix of everything under it (render-budget.ts).
+    this.scene.matrixAutoUpdate = false;
+    this.machinesGroup.matrixAutoUpdate = false;
     this.scene.add(this.machinesGroup);
     // Support gltfpack/meshopt-compressed GLBs (as the prototype did).
     this.gltfLoader.setMeshoptDecoder(MeshoptDecoder);
@@ -219,6 +240,7 @@ export class SceneController {
   /** A frame is due (`shadows`: the scene changed, the shadow map too). */
   invalidate(shadows = false): void {
     this.dirty = true;
+    this.layoutDirty = true;
     if (shadows) this.shadowsDirty = true;
   }
 
@@ -238,6 +260,7 @@ export class SceneController {
     this.buildingGroup = result.group;
     this.roofGroup = result.roofGroup;
     this.roofGroup.visible = roofVisible;
+    freezeMatrices(this.buildingGroup);
     this.scene.add(this.buildingGroup);
     // Feed the building footprint to the label layout so bubbles are kept
     // outside the building's projected silhouette (centred at the origin).
@@ -335,6 +358,7 @@ export class SceneController {
     this.instances.clear();
     disposeObject(this.machinesGroup);
     this.machinesGroup = new Group();
+    this.machinesGroup.matrixAutoUpdate = false;
     this.scene.add(this.machinesGroup);
     this.machines = defs.map((def) => this.createMachine(def));
     // The models no machine shows any longer are freed.
@@ -362,6 +386,11 @@ export class SceneController {
 
   /** Hide the machines left out by the filter bar (mesh, bubble, picking); the others show again. */
   setFilteredOut(ids: ReadonlySet<string>): void {
+    // The page tells it again at each re-render (live values): nothing to draw when the set is the same.
+    if (ids.size === this.filteredOut.size && [...ids].every((id) => this.filteredOut.has(id)) && this.machines.every((m) => m.mesh.visible === (!m.hidden && !ids.has(m.id)))) {
+      this.filteredOut = ids;
+      return;
+    }
     this.filteredOut = ids;
     for (const m of this.machines) m.mesh.visible = !m.hidden && !ids.has(m.id);
     this.labels.setFilteredOut(ids);
@@ -534,7 +563,10 @@ export class SceneController {
       m.tiltAngle = patch.tiltAngle;
       // Negative rotation about X lifts the front of the floor-hinged cradle.
       const tiltGroup = m.mesh.getObjectByName('mf-tilt');
-      if (tiltGroup) tiltGroup.rotation.x = -((patch.tiltAngle * Math.PI) / 180);
+      if (tiltGroup) {
+        tiltGroup.rotation.x = -((patch.tiltAngle * Math.PI) / 180);
+        tiltGroup.updateMatrix();
+      }
     }
     if (patch.state) m.state = patch.state;
     if (patch.kpis) m.kpis = patch.kpis;
@@ -552,8 +584,9 @@ export class SceneController {
     if ('aliRiskColor' in patch) m.aliRiskColor = patch.aliRiskColor;
     if ('toPlace' in patch) m.toPlace = patch.toPlace;
     if (patch.state !== undefined || patch.connected !== undefined) this.showState(m);
-    // A tilted cradle casts another shadow; the rest only changes the bubble.
-    this.invalidate(patch.tiltAngle !== undefined);
+    // A tilted cradle casts another shadow; the rest only changes the bubble and the state light, drawn at LIVE_FPS.
+    if (patch.tiltAngle !== undefined) this.invalidate(true);
+    else this.liveDirty = true;
   }
 
   start(): void {
@@ -578,7 +611,10 @@ export class SceneController {
     this.camera.updateProjectionMatrix();
     // setSize clears the canvas: draw again now, not at the next frame — a panel opening
     // beside the view must not flash it black (a slow GPU takes a while to the next frame).
-    if (this.running) this.renderFrame(0);
+    if (this.running) {
+      this.layoutDirty = true;
+      this.renderFrame();
+    }
   }
 
   dispose(): void {
@@ -673,6 +709,7 @@ export class SceneController {
     mesh.scale.setScalar(symbolScale(def as ScaledMachineDef));
     mesh.visible = !def.hidden;
     mesh.userData['machineId'] = def.id;
+    freezeMatrices(mesh);
     this.machinesGroup.add(mesh);
 
     const box = new Box3().setFromObject(mesh);
@@ -747,6 +784,7 @@ export class SceneController {
     fresh.scale.copy(old.scale);
     fresh.visible = old.visible;
     fresh.userData['machineId'] = machine.id;
+    freezeMatrices(fresh);
     this.machinesGroup.add(fresh);
     this.machinesGroup.remove(old);
     this.instances.get(machine.id)?.dispose();
@@ -806,6 +844,7 @@ export class SceneController {
     machine.w = Math.max(1, finalBox.max.x - finalBox.min.x);
     machine.d = Math.max(1, finalBox.max.z - finalBox.min.z);
     machine.topY = finalBox.max.y + 0.5;
+    freezeMatrices(root);
     this.fitShadow();
     this.invalidate(true);
   }
@@ -914,30 +953,47 @@ export class SceneController {
 
   /**
    * The frame loop, on demand: draws only when a frame is due — the camera moved (orbit, glide),
-   * something asked for one (invalidate), or ANIM_FPS times a second while a machine animates.
+   * something asked for one (invalidate), live values arrived (at most LIVE_FPS times a second), or
+   * ANIM_FPS times a second while a machine in view animates.
    */
   private tick(now: number): void {
     if (!this.running) return;
     this.raf = requestAnimationFrame((t) => this.tick(t));
     if (this.cameraMode === '2d') this.syncOrtho();
-    if (this.cameraMoved()) this.dirty = true;
-    let dt = 0;
-    if (this.animating()) {
-      if (now - this.lastAnim >= 1000 / ANIM_FPS - 2) {
-        dt = Math.min((now - this.lastAnim) / 1000, 0.1);
-        this.lastAnim = now;
-        this.dirty = true;
-        if (++this.animFrames % SHADOW_EVERY === 0) this.shadowsDirty = true;
-      }
-    } else {
-      this.lastAnim = now;
+    if (this.cameraMoved()) this.invalidate();
+    if (this.liveDirty && now - this.lastLive >= 1000 / LIVE_FPS - 2) {
+      this.liveDirty = false;
+      this.lastLive = now;
+      this.invalidate();
     }
-    if (this.dirty) this.renderFrame(dt);
+    if (now - this.lastAnim >= 1000 / ANIM_FPS - 2) {
+      const dt = Math.min((now - this.lastAnim) / 1000, 0.1);
+      this.lastAnim = now;
+      const moving = this.movingInstances();
+      for (const instance of moving) instance.advance(dt);
+      // The moving parts' shadows are not drawn again: the shadow map stays as it was.
+      if (moving.length > 0) this.dirty = true;
+    }
+    if (this.dirty) this.renderFrame();
   }
 
-  private animating(): boolean {
-    for (const instance of this.instances.values()) if (instance.animating) return true;
-    return false;
+  /** The GLB machines that play their run animation in view, the ANIM_BUDGET nearest to the camera. */
+  private movingInstances(): ModelInstance[] {
+    const cam = this.activeCamera();
+    cam.updateMatrixWorld();
+    this.viewProjection.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.viewProjection);
+    const candidates: Candidate<ModelInstance>[] = [];
+    for (const m of this.machines) {
+      const instance = this.instances.get(m.id);
+      if (!instance?.animating || !m.mesh.visible) continue;
+      // topY: the top of the model, from the floor.
+      this.sphere.center.set(m.mesh.position.x, m.topY / 2, m.mesh.position.z);
+      this.sphere.radius = 0.5 * Math.hypot(m.w, m.d, m.topY);
+      if (!this.frustum.intersectsSphere(this.sphere)) continue;
+      candidates.push({ item: instance, distSq: cam.position.distanceToSquared(this.sphere.center) });
+    }
+    return nearestFirst(candidates, ANIM_BUDGET);
   }
 
   /** True when the camera's pose, projection or the canvas size changed since the last check. */
@@ -953,10 +1009,9 @@ export class SceneController {
     return true;
   }
 
-  /** Draw one frame: animations advanced by `dt` seconds, the building fade, lights, bubbles. */
-  private renderFrame(dt: number): void {
+  /** Draw one frame: the building fade, and — unless only the animations moved — the lights, billboards, bubbles and pins. */
+  private renderFrame(): void {
     this.dirty = false;
-    for (const instance of this.instances.values()) instance.update(dt);
     const cam = this.activeCamera();
     const { target } = this.orbit.getPose();
     this.target.set(target[0], target[1], target[2]);
@@ -967,10 +1022,13 @@ export class SceneController {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowsDirty = false;
     }
-    this.updateAccentLights();
-    this.faceBillboards();
-    this.labels.update(cam, this.host.clientWidth, this.host.clientHeight);
-    this.pins.update(cam, this.host.clientWidth, this.host.clientHeight);
+    if (this.layoutDirty) {
+      this.layoutDirty = false;
+      this.updateAccentLights();
+      this.faceBillboards();
+      this.labels.update(cam, this.host.clientWidth, this.host.clientHeight);
+      this.pins.update(cam, this.host.clientWidth, this.host.clientHeight);
+    }
     this.renderer.render(this.scene, cam);
   }
 
@@ -984,6 +1042,7 @@ export class SceneController {
       // card world orientation := camera orientation (cancel the parent's).
       m.mesh.getWorldQuaternion(this.billboardQuat).invert();
       card.quaternion.copy(this.billboardQuat).multiply(this.camera.quaternion);
+      card.updateMatrix();
     }
   }
 
@@ -1112,6 +1171,7 @@ export class SceneController {
       m.mesh.position.z = this.dragPoint.z;
       m.x = this.dragPoint.x;
       m.z = this.dragPoint.z;
+      m.mesh.updateMatrix();
       this.dragMoved = true;
       this.invalidate(true);
     }

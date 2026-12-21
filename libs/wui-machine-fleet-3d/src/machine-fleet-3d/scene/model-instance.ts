@@ -8,11 +8,14 @@
  * - material **`mf-accent`**: the machine's paint — recoloured with `MachineDef.color` (this
  *   instance gets its own copy of that material only);
  * - empty **`mf-led`**: where the state light goes — a small emissive cylinder in the colour of
- *   the machine's state is added there;
+ *   the machine's state is added there (one geometry for every machine, one material per colour);
  * - animation **`mf-run`** (else the first clip): played while the machine is producing, paused
  *   otherwise. Each instance starts at a random time so identical machines do not move in step.
  *
  * Nothing is required: a GLB without these names shows as it is, still and unrecoloured.
+ *
+ * The scene freezes the instance's matrices once it is placed (`render-budget.ts`): `advance`
+ * composes those of the nodes the animation moves, the others are never composed again.
  */
 import {
   type AnimationAction,
@@ -23,7 +26,8 @@ import {
   type Material,
   Mesh,
   MeshStandardMaterial,
-  type Object3D
+  type Object3D,
+  PropertyBinding
 } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { SHARED_KEY } from './dispose.js';
@@ -37,11 +41,35 @@ const LED_RADIUS = 0.075;
 const LED_LENGTH = 0.24;
 const LED_GLOW = 2.4;
 
+/** The state light's geometry, and its material by colour: shared by every machine of every view, never freed. */
+let ledGeometry: CylinderGeometry | null = null;
+const ledMaterials = new Map<string, MeshStandardMaterial>();
+
+function sharedLedGeometry(): CylinderGeometry {
+  if (!ledGeometry) {
+    ledGeometry = new CylinderGeometry(LED_RADIUS, LED_RADIUS, LED_LENGTH, 14);
+    ledGeometry.userData[SHARED_KEY] = true;
+  }
+  return ledGeometry;
+}
+
+function ledMaterial(color: string): MeshStandardMaterial {
+  let material = ledMaterials.get(color);
+  if (!material) {
+    material = new MeshStandardMaterial({ color, emissive: color, emissiveIntensity: LED_GLOW, roughness: 0.3 });
+    material.userData[SHARED_KEY] = true;
+    ledMaterials.set(color, material);
+  }
+  return material;
+}
+
 export class ModelInstance {
   readonly root: Group;
   private readonly mixer: AnimationMixer | null = null;
   private readonly action: AnimationAction | null = null;
-  private readonly led: MeshStandardMaterial | null = null;
+  private readonly led: Mesh | null = null;
+  /** The nodes the animation moves: their matrices are composed at each step. */
+  private readonly moved: Object3D[] = [];
 
   constructor(model: LoadedModel, accent?: string) {
     this.root = cloneSkinned(model.scene) as Group;
@@ -49,8 +77,8 @@ export class ModelInstance {
 
     const anchor = this.root.getObjectByName(LED_NODE);
     if (anchor) {
-      this.led = new MeshStandardMaterial({ emissiveIntensity: LED_GLOW, roughness: 0.3 });
-      anchor.add(new Mesh(new CylinderGeometry(LED_RADIUS, LED_RADIUS, LED_LENGTH, 14), this.led));
+      this.led = new Mesh(sharedLedGeometry(), ledMaterial('#808080'));
+      anchor.add(this.led);
     }
 
     const clip = model.animations.find((a) => a.name === RUN_CLIP) ?? model.animations[0];
@@ -60,6 +88,11 @@ export class ModelInstance {
       this.action.play();
       this.action.time = Math.random() * clip.duration;
       this.action.paused = true;
+      const names = new Set(clip.tracks.map((t) => PropertyBinding.parseTrackName(t.name).nodeName));
+      for (const name of names) {
+        const node = this.root.getObjectByName(name);
+        if (node) this.moved.push(node);
+      }
     }
   }
 
@@ -70,16 +103,15 @@ export class ModelInstance {
 
   /** Show the machine's state: the LED colour, and the animation running only while producing. */
   setState(color: string, running: boolean): void {
-    if (this.led) {
-      this.led.color.set(color);
-      this.led.emissive.set(color);
-    }
+    if (this.led) this.led.material = ledMaterial(color);
     if (this.action) this.action.paused = !running;
   }
 
-  /** Advance the animation by `dt` seconds. */
-  update(dt: number): void {
-    if (this.animating) this.mixer?.update(dt);
+  /** Advance the animation by `dt` seconds, and compose the matrices of the nodes it moved. */
+  advance(dt: number): void {
+    if (!this.animating) return;
+    this.mixer?.update(dt);
+    for (const node of this.moved) node.updateMatrix();
   }
 
   /** Stop the animation; the meshes are disposed with the scene (shared ones excepted). */

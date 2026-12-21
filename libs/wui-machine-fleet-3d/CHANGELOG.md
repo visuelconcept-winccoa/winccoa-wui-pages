@@ -3,6 +3,26 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
+## 0.11.1 — unreleased
+
+The 3D view lighter with hundreds of machines (measured on 1000 machines and live values at 100 to 3000 changes a
+second: 85 % of the page's time went to drawing):
+
+- **Run animations at 30 frames a second**, not 60, and only for the 100 nearest machines in view; the others hold
+  their pose, their state light still shows the state. A view where no machine in sight produces draws nothing.
+- **No shadow drawn again for the animations**: the moving parts keep the shadow of where they stood; the shadow
+  follows the camera and the scene as before. The shadow pass drawn every second animation frame is gone.
+- **Live values drawn 10 times a second at most**: state lights and bubbles follow the datapoints, however fast
+  they change, without a frame per value.
+- **Bubbles laid out only when needed**: when the camera, the values or the pointer change, not at each animation
+  frame.
+- **Machines placed once**: their parts' positions are computed when they are placed (or moved, tilted), not at
+  every frame; only the parts a run animation moves are.
+- **The view no longer re-renders for each value**: the counts, the filter bar, the machine list and the detail card
+  follow the live values 5 times a second; each value re-rendered them (and went over every machine), and drew the
+  shadow again — a thousand times a second with 1000 machines.
+- **One state light for all**: the machines share the light's geometry, and one material per state colour.
+
 ## 0.11.0 — unreleased
 
 The 3D view lighter and the building readable, and machine models made in Blender (docs/wui-machine-fleet-3d/BLENDER-MODELS.md):

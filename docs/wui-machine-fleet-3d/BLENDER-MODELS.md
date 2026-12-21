@@ -20,7 +20,7 @@ this guide live in this folder only ([`blender/`](blender/)), not in `libs/`.
 | any mesh | shows it, casts and receives shadows; a model over 100 m is taken as millimetres (× 0.001); recentred on X/Z, set on the floor | `scene-controller.ts` `placeGlb` |
 | material named **`mf-accent`** | repaints it with the machine's colour (`MachineDef.color`); each machine gets its own copy of that material only | `model-instance.ts` |
 | empty named **`mf-led`** | adds the state light there: a small emissive cylinder (r 7.5 cm, h 24 cm, axis Y) in the colour of the machine's state (disconnected included) | `model-instance.ts` |
-| animation named **`mf-run`** (else the first one) | plays it in a loop while the machine is producing (`StateDef.running`), paused otherwise; each machine starts at a random time | `model-instance.ts` |
+| animation named **`mf-run`** (else the first one) | plays it in a loop while the machine is producing (`StateDef.running`), paused otherwise, at 30 frames a second; each machine starts at a random time; only the 100 nearest machines in view play it at a time, the others hold their pose | `model-instance.ts`, `scene-controller.ts` |
 | other materials, nodes, animations | shown as they are | |
 
 Nothing is required: a GLB without these names shows as it is, still and unrecoloured.
@@ -29,9 +29,12 @@ Nothing is required: a GLB without these names shows as it is, still and unrecol
 machines that show it (`model-cache.ts`): the machines share its geometry, materials and textures
 (only `mf-accent` is copied per machine). Twenty presses of one model cost one model in memory.
 
-**Rendering on demand.** The view draws a frame only when something changes, and at most 60 times a
-second while a machine plays `mf-run`; a view where nothing moves draws nothing. An animation
-therefore costs only while it plays: keep `mf-run` for machines that actually move.
+**Rendering on demand.** The view draws a frame only when something changes, and at most 30 times a
+second while a machine in view plays `mf-run`; a view where nothing moves draws nothing. An animation
+therefore costs only while it plays: keep `mf-run` for machines that actually move. The moving parts
+cast their shadow where they stood when the shadow was last drawn (camera or scene changed): the
+shadow is not drawn again for the animation. Only the nodes the clip animates are recomputed at a
+frame, the rest of the model is placed once.
 
 ## 2. Modelling rules
 
