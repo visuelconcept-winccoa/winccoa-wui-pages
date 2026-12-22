@@ -11,8 +11,9 @@
  *   { ateliers: { [atelierId]: { viewpoints: Viewpoint[], defaultViewpointId?: string } },
  *     defaultPage?: string }   // an atelier id, or OVERVIEW_PAGE
  */
-import { settingObject, settingsCache } from './settings-cache.js';
-import type { Atelier, Viewpoint } from './types.js';
+import { parseFleetFilter } from './filters.js';
+import { settingObject, settingsCache, stringList } from './settings-cache.js';
+import type { Atelier, DisplayConfig, Viewpoint } from './types.js';
 
 export const USER_VIEWS_SETTING = 'fleet-views';
 /** Default page value: the overview of the ateliers (overrides a public landing atelier). */
@@ -26,12 +27,28 @@ export interface UserAtelierViews {
 const isTriple = (x: unknown): x is [number, number, number] =>
   Array.isArray(x) && x.length === 3 && x.every((v) => typeof v === 'number' && Number.isFinite(v));
 
+const DISPLAY_KEYS = ['roof', 'labels', 'alertOnly', 'bubblesOnHover'] as const;
+
+/** The display toggles saved with a view: the known ones, when they are on or off. */
+export function parseViewDisplay(x: unknown): Partial<DisplayConfig> {
+  const out: Partial<DisplayConfig> = {};
+  if (!x || typeof x !== 'object') return out;
+  for (const k of DISPLAY_KEYS) {
+    const v = (x as Record<string, unknown>)[k];
+    if (typeof v === 'boolean') out[k] = v;
+  }
+  return out;
+}
+
 function parseViewpoint(x: unknown): Viewpoint | null {
   if (!x || typeof x !== 'object') return null;
   const v = x as Record<string, unknown>;
   if (typeof v['id'] !== 'string' || typeof v['name'] !== 'string' || !isTriple(v['pos']) || !isTriple(v['target'])) return null;
   const out: Viewpoint = { id: v['id'], name: v['name'], pos: v['pos'], target: v['target'] };
   if (v['mode'] === '2d' || v['mode'] === '3d') out.mode = v['mode'];
+  if (v['filter'] !== undefined) out.filter = parseFleetFilter(v['filter']);
+  if (v['states'] !== undefined) out.states = stringList(v['states']);
+  if (v['display'] !== undefined) out.display = parseViewDisplay(v['display']);
   return out;
 }
 
@@ -70,6 +87,41 @@ export function saveDefaultPage(page: string | undefined): void {
   if (page) all['defaultPage'] = page;
   else delete all['defaultPage'];
   settingsCache.set(USER_VIEWS_SETTING, all);
+}
+
+/** The tabs of the atelier view's edit panel, in their order. */
+export const EDIT_PANEL_TABS = ['symbol', 'atelier', 'display', 'library', 'file'] as const;
+export type EditPanelTab = (typeof EDIT_PANEL_TABS)[number];
+
+/** Width of the edit panel (px): bounds and first value. */
+export const EDIT_PANEL_WIDTH_MIN = 280;
+export const EDIT_PANEL_WIDTH_MAX = 520;
+const EDIT_PANEL_WIDTH = 340;
+
+/** How the user left the edit panel: its tab, its side, its width, open or closed; the same for every atelier. */
+export interface EditPanelPrefs {
+  tab: EditPanelTab;
+  side: 'left' | 'right';
+  width: number;
+  open: boolean;
+}
+
+/** The user's edit panel, as they left it (what is missing or malformed: as it opens first). */
+export function loadEditPanel(): EditPanelPrefs {
+  const raw = settingObject(USER_VIEWS_SETTING)['editPanel'];
+  const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const width = typeof p['width'] === 'number' && Number.isFinite(p['width']) ? p['width'] : EDIT_PANEL_WIDTH;
+  return {
+    tab: EDIT_PANEL_TABS.find((t) => t === p['tab']) ?? 'atelier',
+    side: p['side'] === 'left' ? 'left' : 'right',
+    width: Math.round(Math.min(EDIT_PANEL_WIDTH_MAX, Math.max(EDIT_PANEL_WIDTH_MIN, width))),
+    open: p['open'] !== false
+  };
+}
+
+/** Remember the user's edit panel (their views and default page kept). */
+export function saveEditPanel(prefs: EditPanelPrefs): void {
+  settingsCache.set(USER_VIEWS_SETTING, { ...settingObject(USER_VIEWS_SETTING), editPanel: prefs });
 }
 
 /**

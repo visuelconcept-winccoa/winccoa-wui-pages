@@ -3,6 +3,17 @@
 
 # Changelog — @visuelconcept-winccoa/wui-fleet-core
 
+## 0.3.8 — unreleased
+
+- **`BuildingConfig.sky`** (`SkyConfig`, `SkyPreset`): the sky around the building, chosen per atelier; absent, the
+  theme's colours (Machine Fleet 0.11.4).
+- **`Viewpoint.filter`, `Viewpoint.states` and `Viewpoint.display`** (`parseViewDisplay`): a saved view keeps the
+  filters and the display toggles shown with it; absent in the views
+  saved before.
+- **`Atelier.modelAnimations`** (`ModelAnimations`, `StateAnimation`): what a GLB model plays in each state.
+- **`loadEditPanel` / `saveEditPanel`** (`EditPanelPrefs`): how each user left the atelier's edit panel, in the
+  `fleet-views` setting.
+
 ## 0.3.7 — unreleased
 
 Requires wui-kit `^0.1.3`.

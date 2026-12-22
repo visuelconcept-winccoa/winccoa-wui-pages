@@ -550,6 +550,20 @@ export interface StateMapping {
   causeStates?: { planned: MachineState; unplanned: MachineState };
 }
 
+/** What a GLB model plays in a state: one of its animations, in a loop or once (it then holds its last pose). */
+export interface StateAnimation {
+  /** Name of the animation in the GLB; empty: the model holds the pose it has. */
+  clip: string;
+  once?: boolean;
+}
+
+/**
+ * Animations of an atelier's GLB models: by model reference (`glbUrl` / `familyGlbUrl`), then state mapping id, then
+ * state key ('disconnected' included). One setting for every machine that shows the model with that mapping; a state
+ * without one plays the run animation while producing, paused otherwise.
+ */
+export type ModelAnimations = Record<string, Record<string, Record<string, StateAnimation>>>;
+
 export const DEFAULT_STATE_MAPPINGS: StateMapping[] = [
   {
     id: 'default',
@@ -588,6 +602,17 @@ export const NAV_CORNER_LABELS: Record<NavCorner, string> = {
 
 export const DEFAULT_NAV_CORNER: NavCorner = 'bottom-right';
 
+/** The sky behind the 3D view: the iX theme's colours, a ready-made sky, or two colours of the user's. */
+export type SkyPreset = 'theme' | 'day' | 'overcast' | 'sunset' | 'night' | 'custom';
+
+export interface SkyConfig {
+  preset: SkyPreset;
+  /** Colour at the top (`#rrggbb`), for the preset `custom`. */
+  zenith?: string;
+  /** Colour at the bottom, the fog's too (`#rrggbb`), for the preset `custom`. */
+  horizon?: string;
+}
+
 /** Building configuration (formalised `B` from the prototype). */
 export interface BuildingConfig {
   length: number;
@@ -606,6 +631,8 @@ export interface BuildingConfig {
   showWalls?: boolean;
   /** Columns' colour (`#rrggbb`); absent = steel grey {@link DEFAULT_COLUMN_COLOR}. */
   columnColor?: string;
+  /** The sky around the building; absent = the iX theme's colours. */
+  sky?: SkyConfig;
 }
 
 /** Default colour of the building's columns (steel grey). */
@@ -1148,7 +1175,7 @@ export interface GlbResource {
 /** Alias — graphics resources (GLB or billboard) share the same shape. */
 export type GraphicResource = GlbResource;
 
-/** A saved camera viewpoint (orbit pose). */
+/** A saved view: a camera pose, and the filters shown with it. */
 export interface Viewpoint {
   id: string;
   name: string;
@@ -1156,6 +1183,12 @@ export interface Viewpoint {
   target: [number, number, number];
   /** Camera mode it was saved in (#60); absent = 3D. */
   mode?: '2d' | '3d';
+  /** Tag filter by dimension (filters.ts `FleetFilter`); absent = saved before the filters were: they stay as they are. */
+  filter?: Record<string, string[]>;
+  /** State keys filtered on, saved with {@link filter}. */
+  states?: string[];
+  /** Display toggles shown with it (roof, labels, alerts only, bubbles on hover); an absent one stays as it is. */
+  display?: Partial<DisplayConfig>;
 }
 
 /** A workshop ("atelier") — one persisted unit (one DP). */
@@ -1171,6 +1204,8 @@ export interface Atelier {
   mappings: StateMapping[];
   /** Shareable TRS threshold (colour-band) configs referenced by machines. */
   trsThresholds?: TrsThresholds[];
+  /** What the GLB models play in each state; absent = the run animation while producing. */
+  modelAnimations?: ModelAnimations;
   /** Saved camera viewpoints. */
   viewpoints?: Viewpoint[];
   /** Id of the viewpoint applied automatically when the 3D view loads. */
