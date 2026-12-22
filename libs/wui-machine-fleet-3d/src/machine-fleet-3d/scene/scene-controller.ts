@@ -19,7 +19,6 @@
  * (`render-budget.ts`); only the ANIM_BUDGET nearest machines in view animate.
  */
 import {
-  ACESFilmicToneMapping,
   Box3,
   Color,
   DirectionalLight,
@@ -30,6 +29,7 @@ import {
   Matrix4,
   Mesh,
   MeshStandardMaterial,
+  NeutralToneMapping,
   type Object3D,
   PCFSoftShadowMap,
   PMREMGenerator,
@@ -66,6 +66,7 @@ import {
   type StateColorKey,
   type StateDef
 } from '../types.js';
+import { AmbientOcclusion } from './ambient-occlusion.js';
 import { BuildingBuilder } from './building-builder.js';
 import { BuildingFade } from './building-fade.js';
 import { type BuildingKit, disposeBuildingKit, loadBuildingKit } from './building-kit.js';
@@ -79,6 +80,8 @@ import { MarkerPins } from './marker-pins.js';
 import { MachineMaterials } from './machine-materials.js';
 import { BILLBOARD_CHILD, applyBillboardTexture, buildMachine } from './machine-factory.js';
 import { OrbitController } from './orbit-controller.js';
+import { OUTLINE_LAYER, SelectionOutline } from './selection-outline.js';
+import { SkyBackdrop, skyColors, type SkyTokens } from './sky.js';
 import { symbolScale, type ScaledMachineDef } from '../symbol-scale.js';
 import {
   floorBox,
@@ -103,9 +106,15 @@ const ANIM_FPS = 30;
 const ANIM_BUDGET = 100;
 /** Live values (state light, bubbles) are drawn at most this many times a second, however fast they come. */
 const LIVE_FPS = 10;
-/** Sun direction (from the scene to the sun) and its shadow map. */
+/**
+ * Sun direction (from the scene to the sun) and its shadow map: 4096² where the GPU takes 8192² textures
+ * (the map is drawn again only when the scene changes: its size costs memory, not frame time), else 2048².
+ */
 const SUN_DIR = new Vector3(120, 220, 80).normalize();
-const SHADOW_MAP_SIZE = 2048;
+const SHADOW_MAP_SIZE = 4096;
+const SHADOW_MAP_SIZE_SMALL = 2048;
+/** The fog's depth beyond where it starts, in orbit distances (camera to target), at least the building's diagonal. */
+const FOG_DEPTH = 2;
 /** Margin (m) around the building and machines inside the shadow frustum. */
 const SHADOW_MARGIN = 6;
 
@@ -149,6 +158,13 @@ export class SceneController {
   private readonly raycaster = new Raycaster();
   private readonly pointer = new Vector2();
   private readonly billboardQuat = new Quaternion();
+  /** The selected machine (its detail card is open), outlined over the frame. */
+  private selectedId: string | null = null;
+  private readonly outline = new SelectionOutline();
+  /** Ambient occlusion of the 3D view (null: off, or the GPU cannot draw into half-float targets). */
+  private ao: AmbientOcclusion | null = null;
+  /** The sky gradient behind the view, in the theme's colours ({@link setSkyTheme}). */
+  private readonly sky = new SkyBackdrop();
 
   private buildingGroup: Group | null = null;
   private roofGroup: Group | null = null;
@@ -191,6 +207,7 @@ export class SceneController {
     private readonly host: HTMLElement,
     private readonly onSelect: (id: string) => void
   ) {
+    // Until the page gives the theme's sky (setSkyTheme): the former neutral grey.
     this.scene.background = new Color(0xC6_D0_DB);
     this.scene.fog = new Fog(0xC6_D0_DB, 700, 2000);
 
@@ -205,8 +222,10 @@ export class SceneController {
     // Drawn again only when needed (shadowsDirty), not at every frame.
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.outputColorSpace = SRGBColorSpace;
-    this.renderer.toneMapping = ACESFilmicToneMapping;
+    // Khronos PBR Neutral: the palette's and the states' colours stay as they are (ACES shifted and greyed them).
+    this.renderer.toneMapping = NeutralToneMapping;
     this.renderer.toneMappingExposure = 1;
+    // Ambient occlusion: off (tried in 0.11.4, setAmbientOcclusion keeps it at hand).
 
     this.addLights();
     // The scene and the machines' group never move: a matrix composed at each frame would make three.js
@@ -499,6 +518,36 @@ export class SceneController {
     this.orbit.setFocus(pos, target);
   }
 
+  /** Ambient occlusion on or off (ambient-occlusion.ts); ignored where the GPU cannot draw it. */
+  setAmbientOcclusion(on: boolean): void {
+    if (on === Boolean(this.ao)) return;
+    if (on && AmbientOcclusion.supported(this.renderer)) this.ao = new AmbientOcclusion(this.scene, this.camera);
+    else {
+      this.ao?.dispose();
+      this.ao = null;
+    }
+    this.invalidate();
+  }
+
+  /**
+   * The sky and the fog in the colours of the iX theme (light or dark), from its tokens as the page
+   * resolves them; called again when the theme changes. The fog is the horizon's colour.
+   */
+  setSkyTheme(tokens: SkyTokens): void {
+    const colors = skyColors(tokens);
+    this.sky.setColors(colors);
+    this.scene.background = this.sky.texture;
+    (this.scene.fog as Fog).color.copy(colors.horizon);
+    this.invalidate();
+  }
+
+  /** The machine whose detail card is open (null: none): outlined, seen through what hides it. */
+  setSelected(id: string | null): void {
+    if (id === this.selectedId) return;
+    this.selectedId = id;
+    this.invalidate();
+  }
+
   getMachine(id: string): Machine | undefined {
     return this.machines.find((m) => m.id === id);
   }
@@ -641,6 +690,9 @@ export class SceneController {
     this.builder.kit = null;
     disposeObject(this.machinesGroup);
     this.models.dispose();
+    this.outline.dispose();
+    this.ao?.dispose();
+    this.sky.dispose();
     this.envMap?.dispose();
     this.materials.dispose();
     this.renderer.dispose();
@@ -662,11 +714,16 @@ export class SceneController {
     this.envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
     this.scene.environment = this.envMap;
-    this.scene.add(new HemisphereLight(0x9A_B0_CC, 0x47_50_5E, 0.35));
+    const sky = new HemisphereLight(0x9A_B0_CC, 0x47_50_5E, 0.35);
+    // Every light on the outline's layer as well (selection-outline.ts).
+    sky.layers.enable(OUTLINE_LAYER);
+    this.scene.add(sky);
 
     const sun = new DirectionalLight(0xFF_F4_DC, 1.6);
+    sun.layers.enable(OUTLINE_LAYER);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+    const mapSize = this.renderer.capabilities.maxTextureSize >= 2 * SHADOW_MAP_SIZE ? SHADOW_MAP_SIZE : SHADOW_MAP_SIZE_SMALL;
+    sun.shadow.mapSize.set(mapSize, mapSize);
     sun.shadow.bias = -0.0004;
     this.scene.add(sun, sun.target);
     this.sun = sun;
@@ -674,6 +731,7 @@ export class SceneController {
 
     for (let i = 0; i < ACCENT_POOL_SIZE; i++) {
       const pl = new PointLight(0xFF_FF_FF, 0, 20, 2);
+      pl.layers.enable(OUTLINE_LAYER);
       pl.visible = false;
       this.scene.add(pl);
       this.accentPool.push(pl);
@@ -681,23 +739,42 @@ export class SceneController {
   }
 
   /**
-   * Frame the sun's shadow on what casts and receives it: the building and the machines (some
-   * stand outside), plus a margin — rather than a fixed 360 m square, so the map's texels land
-   * where the shadows are.
+   * Frame the sun's shadow on what casts and receives it: the box of the building and the machines
+   * (some stand outside), plus a margin, as the sun sees it — its corners projected on the shadow
+   * camera's axes — so the map's texels land where the shadows are. (A square holding the box's
+   * bounding circle spent most of them on nothing, the more so for a long building.)
    */
   private fitShadow(): void {
     if (!this.sun) return;
-    let half = Math.max(this.cfg.length, this.cfg.width) / 2;
+    let hx = this.cfg.length / 2;
+    let hz = this.cfg.width / 2;
+    let top = this.cfg.height;
     for (const m of this.machines) {
-      half = Math.max(half, Math.abs(m.x) + m.w / 2, Math.abs(m.z) + m.d / 2);
+      hx = Math.max(hx, Math.abs(m.x) + m.w / 2);
+      hz = Math.max(hz, Math.abs(m.z) + m.d / 2);
+      top = Math.max(top, m.topY);
     }
-    half += SHADOW_MARGIN;
-    // Seen from the sun, the square turns: its bounding circle (and the roof's height) always fits.
-    const extent = half * Math.SQRT2 + this.cfg.height / 2;
-    const reach = Math.max(this.cfg.height + 10, extent) * 2;
+    hx += SHADOW_MARGIN;
+    hz += SHADOW_MARGIN;
+    const reach = Math.hypot(hx, hz, top) * 2;
     this.sun.target.position.set(0, 0, 0);
     this.sun.position.copy(SUN_DIR).multiplyScalar(reach);
-    Object.assign(this.sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, near: 1, far: reach * 2 });
+    // The shadow camera's axes: it looks from the sun at the target, up the world's Y (as three.js orients it).
+    const right = new Vector3();
+    const up = new Vector3();
+    new Matrix4().lookAt(this.sun.position, this.sun.target.position, new Vector3(0, 1, 0)).extractBasis(right, up, new Vector3());
+    let x1 = Infinity, x2 = -Infinity, y1 = Infinity, y2 = -Infinity;
+    const corner = new Vector3();
+    for (let i = 0; i < 8; i++) {
+      corner.set(i & 1 ? hx : -hx, i & 2 ? top : 0, i & 4 ? hz : -hz);
+      const x = corner.dot(right);
+      const y = corner.dot(up);
+      x1 = Math.min(x1, x);
+      x2 = Math.max(x2, x);
+      y1 = Math.min(y1, y);
+      y2 = Math.max(y2, y);
+    }
+    Object.assign(this.sun.shadow.camera, { left: x1, right: x2, top: y2, bottom: y1, near: 1, far: reach * 2 });
     this.sun.shadow.camera.updateProjectionMatrix();
     this.shadowsDirty = true;
   }
@@ -1022,6 +1099,7 @@ export class SceneController {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowsDirty = false;
     }
+    this.placeFog(cam);
     if (this.layoutDirty) {
       this.layoutDirty = false;
       this.updateAccentLights();
@@ -1029,7 +1107,32 @@ export class SceneController {
       this.labels.update(cam, this.host.clientWidth, this.host.clientHeight);
       this.pins.update(cam, this.host.clientWidth, this.host.clientHeight);
     }
-    this.renderer.render(this.scene, cam);
+    // The occlusion in 3D (perspective camera); the plan (2D) draws straight to the canvas.
+    if (this.ao && cam === this.camera) this.ao.render(this.renderer, this.scene, this.camera);
+    else this.renderer.render(this.scene, cam);
+    if (this.selectedId) {
+      const selected = this.machines.find((m) => m.id === this.selectedId);
+      this.outline.render(this.renderer, this.scene, cam, selected?.mesh ?? null);
+    }
+  }
+
+  /**
+   * A far, linear fog from the orbit distance, in the horizon's colour: the whole building stays clear
+   * (state colours first), only what lies far beyond melts into the sky. The plan (2D, orthographic)
+   * has none (its fog pushed out of reach: switching it off would recompile every material).
+   */
+  private placeFog(cam: PerspectiveCamera | OrthographicCamera): void {
+    const fog = this.scene.fog as Fog;
+    if (cam !== this.camera) {
+      fog.near = 1e8;
+      fog.far = 2e8;
+      return;
+    }
+    const distance = cam.position.distanceTo(this.target);
+    // Clear as far as the far end of the building from the target (and a margin, the trusses).
+    const diagonal = Math.hypot(this.cfg.length, this.cfg.width);
+    fog.near = distance + diagonal;
+    fog.far = fog.near + Math.max(distance, diagonal) * FOG_DEPTH;
   }
 
   /** Keep billboard icons screen-aligned: always shown flat (full-face) and

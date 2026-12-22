@@ -379,6 +379,8 @@ export class MfAtelierView extends LitElement {
   /** A passing word on editing together (#402): lock refused or lost, change not saved. */
   @state() private collabNotice = '';
   private atelierSub: Subscription | null = null;
+  /** Watches the shell's theme switch (applySkyTheme). */
+  private themeObserver: MutationObserver | null = null;
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -482,6 +484,8 @@ export class MfAtelierView extends LitElement {
       if (this.selectedId && out.has(this.selectedId)) this.selectedId = null;
     }
     if (changed.has('userDisplay')) this.applyDisplay();
+    // The machine of the detail card is outlined in the scene (null: the card is closed).
+    this.scene?.setSelected(this.selectedId);
   }
 
   /** Edit affordances: the combined grant, never in display-only mode. */
@@ -495,6 +499,30 @@ export class MfAtelierView extends LitElement {
   }
 
   /** Create the WebGL scene, its observers and the live datapoint subscription. */
+  /**
+   * The sky and the fog of the scene in the iX theme's colours. WebGL cannot read a CSS variable: each
+   * token is resolved by the browser on a probe element (its computed colour).
+   */
+  private applySkyTheme(): void {
+    const scene = this.scene;
+    if (!scene) return;
+    const probe = document.createElement('span');
+    probe.hidden = true;
+    this.renderRoot.appendChild(probe);
+    const read = (token: string): string => {
+      probe.style.color = `var(${token})`;
+      return getComputedStyle(probe).color;
+    };
+    scene.setSkyTheme({
+      background: read('--theme-color-1'),
+      surface: read('--theme-color-2'),
+      info: read('--theme-color-info'),
+      warm: read('--theme-color-warning'),
+      text: read('--theme-color-std-text')
+    });
+    probe.remove();
+  }
+
   private setupScene(): void {
     if (this.contextReleased) {
       // A released canvas keeps its lost WebGL context: draw on a fresh one.
@@ -526,6 +554,11 @@ export class MfAtelierView extends LitElement {
     // Outside edit mode, the viewer's own bubbles (#400): moved and resized by them, for them.
     this.scene.setPersonalBubbles(this.displayOnly ? {} : loadPersonalBubbles(this.atelier.id), !this.displayOnly);
     this.applyStateColors();
+    this.applySkyTheme();
+    this.themeObserver?.disconnect();
+    // The shell switches the iX theme (light/dark) on <html> or <body>: the sky follows.
+    this.themeObserver = new MutationObserver(() => this.applySkyTheme());
+    for (const el of [document.documentElement, document.body]) this.themeObserver.observe(el, { attributes: true });
     this.applyDisplay();
     this.scene.resize();
     this.scene.start();
@@ -551,6 +584,8 @@ export class MfAtelierView extends LitElement {
 
   /** Release everything setupScene created: timers, observers, live data, WebGL. */
   private releaseScene(): void {
+    this.themeObserver?.disconnect();
+    this.themeObserver = null;
     if (this.viewSaveTimer) {
       clearTimeout(this.viewSaveTimer);
       this.viewSaveTimer = 0;

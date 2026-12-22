@@ -125,11 +125,36 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   (`updateMachineLive`); the view itself (counts, filter bar, machine list, detail card) re-renders at most every
   `LIVE_RENDER_MS` (200) — the new `machines` reference used to be assigned for each value received.
 - **Shadows** (0.11.0): `shadowMap.autoUpdate = false`; the sun's shadow camera is framed on the building
-  and the machines (bounding circle + margin, `fitShadow`), map 2048²; the map is drawn again when the
+  and the machines — since 0.11.4 their box's corners as the sun sees them, no longer the bounding circle of a
+  square, which spent most texels on nothing for a long building (`fitShadow`) —, map 4096² where the GPU takes
+  8192² textures, else 2048² (drawn only when the scene changes: memory, not frame time); the map is drawn again when the
   scene changed and when the building fade changed (camera moved) — no longer for the animations (0.11.1:
   the moving parts keep the shadow of where they stood, the shadow pass every second frame is gone).
   Lighting: image-based (`RoomEnvironment` prefiltered once) + hemisphere + sun, exposure 1.0; the former
   ambient, rim and fill lights are gone.
+  Tone mapping Khronos PBR Neutral since 0.11.4 (ACES before: it shifted and greyed the palette and the states).
+- **Ambient occlusion** (`scene/ambient-occlusion.ts`, 0.11.4, 3D view only): the scene is drawn once into a
+  multisampled half-float target with a depth texture; three's `GTAOPass` rebuilds the normals from that depth
+  (`setGBuffer(depth)`: no second pass over the machines), works at half resolution, denoised, then `OutputPass`
+  tone-maps to the canvas. **Off** (tried, not kept): `setAmbientOcclusion(true)` turns it on;
+  off, the frame goes straight to the canvas, as in the 2D view. A GPU without half-float targets never gets it.
+- **Selection outline** (`scene/selection-outline.ts`, 0.11.4): the machine of the open detail card
+  (`setSelected`) is outlined over the frame, seen through walls and machines: its meshes, put on
+  `OUTLINE_LAYER` (the lights too — a pass without them would change three.js' lights state and every lit
+  material would check its program again), drawn white into a mask, then a quad paints a 3 CSS px band around
+  it, white at 90 % (the theme colour was too loud; 2 px at 75 % was too faint). Both passes are clipped to the machine's box on screen and run only while a
+  machine is selected; the canvas keeps its MSAA (no post-processing chain).
+- **Sky and fog** (`scene/sky.ts`, 0.11.4): a vertical gradient across the canvas (`scene.background`, a 2×256
+  texture, no cost per frame), soft blue-grey at the top, lighter and a touch warm low down. Not a dome:
+  the view looks down on the building (38° by default, its top edge 15° below the horizon) and never
+  reaches the horizon — a dome seen from above was a bowl of rings. The terrain is a `ShadowMaterial`
+  (the shadows only): a lit grey ground never matched the theme's sky (a halo around the building).
+  Colours mix the iX tokens (`--theme-color-1/-2/-info/-warning/-std-text`), resolved by
+  `mf-atelier-view` on a probe element and read again when the shell switches the theme
+  (MutationObserver on `<html>`/`<body>`). The linear fog has the horizon's colour and starts past
+  the whole building (orbit distance + its diagonal): no machine is ever fogged. The plan
+  (orthographic) has no fog (pushed out of reach, not removed: that would recompile every material).
+  Reflections stay the RoomEnvironment of `scene.environment`; the hemisphere light is unchanged.
 - **Building** (`scene/building-builder.ts`, `scene/building-fade.ts`, 0.11.0): opaque ribbed cladding
   (walls, gables, roof); a shader rule fades, in a gradient, what stands between the camera and the orbit
   target — in front of the vertical plane through the target — and the walls seen face-on: full at the

@@ -3,6 +3,25 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
+## 0.11.4 — unreleased
+
+The 3D view looks better at no cost per frame, and an atelier JSON import is saved.
+
+- **Neutral tone mapping** (Khronos PBR Neutral) instead of ACES: the palette's and the states' colours are no longer
+  shifted or greyed.
+- **Sharper shadows**: 4096² where the GPU takes 8192 (2048² otherwise), and the sun's frustum fitted to the box of
+  the building and the machines as the sun sees it, instead of a square around its bounding circle.
+- **Selection outline**: the machine of the open detail card is outlined, seen through walls and machines (3 px,
+  white at 90 %). Drawn in a mask pass clipped to the machine's box on screen, only while a machine is selected.
+- **Sky and fog**: a vertical gradient behind the 3D view, in the colours of the iX theme (light or dark, followed
+  live), and a far linear fog of the horizon's colour that starts past the whole building (no machine is ever
+  fogged). The terrain only takes the shadows. The plan (2D) has no fog.
+- **Baked ambient occlusion in the models**: GLB vertex colours (`COLOR_0`) are kept and shown; the Blender
+  workflow bakes the occlusion into them (docs/wui-machine-fleet-3d/blender/bake_ao.py).
+- **Screen-space ambient occlusion** (`SceneController.setAmbientOcclusion`), kept at hand and off by default.
+- **An atelier JSON import is saved**: it only replaced the scene, and the next opening came back to the stored
+  atelier unless another edit followed.
+
 ## 0.11.3 — unreleased
 
 Requires wui-app-security `^0.1.5`.
