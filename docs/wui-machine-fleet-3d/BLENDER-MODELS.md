@@ -58,6 +58,9 @@ How to stay in budget and still read well at 10–40 m:
   cylinders in one bmesh, so the whole body of a press is one mesh with 3–4 materials;
 - **bevel** the edges a little (a 2–4 cm chamfer, 2 segments) and use **weighted normals**: edges
   catch the light, the volume reads, for a few triangles;
+- **bake the ambient occlusion** into a colour attribute `ao` ([`blender/bake_ao.py`](blender/bake_ao.py), modifiers
+  applied): joints, recesses and the foot of the machine darken, at no cost in the page (three.js multiplies the
+  vertex colour into the materials). About 4 bytes a vertex; export with `export_vertex_color="ACTIVE"`;
 - cylinders: 10–16 segments; no subdivision surface, no booleans left unapplied;
 - **no textures**: colour, roughness and metalness carry the look (the compressor below keeps no
   UVs). Light-emitting parts (a furnace window, a screen) use an emissive colour;
@@ -110,6 +113,7 @@ bpy.ops.export_scene.gltf(
     export_cameras=False,
     export_lights=False,
     export_materials="EXPORT",
+    export_vertex_color="ACTIVE",   # the baked occlusion (`ao`), when there is one
 )
 ```
 
@@ -129,8 +133,8 @@ Then **compress** — positions and normals quantised (`KHR_mesh_quantization`) 
   print(pack(r"C:\models\presse-raw.glb", r"C:\models\presse.glb"))   # sizes: raw, gzip, json, bin
   ```
 
-  `glbpack` keeps positions, normals, indices, nodes, materials and animations (merged into one
-  `mf-run` clip) — **no UVs, textures, vertex colours or skins**, and at most 65 535 vertices per
+  `glbpack` keeps positions, normals, vertex colours (`COLOR_0`, RGB on 8 bits: the baked occlusion), indices,
+  nodes, materials and animations (merged into one `mf-run` clip) — **no UVs, textures or skins**, and at most 65 535 vertices per
   mesh primitive. Outside these limits, use gltfpack.
 
 Typical result for the examples: furnace 30 KB (12 KB gzip), press 23 KB (11 KB gzip), conveyor

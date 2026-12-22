@@ -7,10 +7,11 @@
 
 Étapes (équivalent léger de `gltfpack -cc`) :
   1. réordonne les sommets dans l'ordre d'usage des triangles (vertex fetch) ;
-  2. quantifie positions (int16 normalisé + échelle/translation sur le nœud)
-     et normales (int8 normalisé) — KHR_mesh_quantization ;
-  3. regroupe tout dans 3 bufferViews (positions, normales, index) ;
-  4. compresse ces 3 flux avec meshopt — EXT_meshopt_compression, que
+  2. quantifie positions (int16 normalisé + échelle/translation sur le nœud),
+     normales (int8 normalisé) et, s'il y en a, couleurs de sommet COLOR_0
+     (uint8 normalisé, RVB — l'occlusion ambiante précalculée) — KHR_mesh_quantization ;
+  3. regroupe tout dans 3 ou 4 bufferViews (positions, normales, [couleurs], index) ;
+  4. compresse ces flux avec meshopt — EXT_meshopt_compression, que
      Machine Fleet décode déjà (MeshoptDecoder dans scene-controller.ts) ;
   5. allège le JSON (arrondis, doubleSided retiré, asset minimal).
 Les animations éventuelles sont recopiées telles quelles (flottants).
@@ -73,7 +74,7 @@ def _acc(j, b, i):
                          offset=bv.get('byteOffset', 0) + a.get('byteOffset', 0)).reshape(a['count'], n)
 
 
-def _reorder(P, N, I):
+def _reorder(P, N, C, I):
     """Vertex-fetch order: sommets numérotés dans l'ordre où les triangles les utilisent."""
     remap = np.full(len(P), -1, np.int64)
     order = []
@@ -86,7 +87,7 @@ def _reorder(P, N, I):
             remap[v] = len(order)
             order.append(v)
     order = np.array(order)
-    return P[order], N[order], remap[I]
+    return P[order], N[order], C[order], remap[I]
 
 
 def pack(src, dst, pos_bits=14, clip_name='mf-run'):
@@ -105,7 +106,9 @@ def pack(src, dst, pos_bits=14, clip_name='mf-run'):
         j['animations'] = [merged]
     qmax = (1 << (pos_bits - 1)) - 1
     mul = 32767 // qmax
-    Ps, Ns, Is, accs = [], [], [], []
+    Ps, Ns, Cs, Is, accs = [], [], [], [], []
+    # Couleurs de sommet : un flux pour tout le fichier dès qu'une primitive en a (blanc pour les autres).
+    has_col = any('COLOR_0' in p['attributes'] for m in j['meshes'] for p in m['primitives'])
     n_vtx = 0
     n_idx = 0
     mesh_node = {n['mesh']: k for k, n in enumerate(j['nodes']) if 'mesh' in n}
@@ -126,7 +129,14 @@ def pack(src, dst, pos_bits=14, clip_name='mf-run'):
             P = _acc(j, b, p['attributes']['POSITION']).astype(np.float64)
             N = _acc(j, b, p['attributes']['NORMAL']).astype(np.float64)
             I = _acc(j, b, p['indices']).ravel().astype(np.int64)
-            P, N, I = _reorder(P, N, I)
+            C = np.ones((len(P), 3))
+            if 'COLOR_0' in p['attributes']:
+                ca = j['accessors'][p['attributes']['COLOR_0']]
+                raw = _acc(j, b, p['attributes']['COLOR_0']).astype(np.float64)
+                if ca.get('normalized'):
+                    raw /= np.iinfo(_CT[ca['componentType']]).max
+                C = raw[:, :3]
+            P, N, C, I = _reorder(P, N, C, I)
             q = (np.round((P - c) / s * qmax).astype(np.int32) * mul).astype(np.int16)
             q4 = np.zeros((len(q), 4), np.int16)
             q4[:, :3] = q
@@ -135,14 +145,22 @@ def pack(src, dst, pos_bits=14, clip_name='mf-run'):
             n4[:, :3] = np.round(N * 127)
             Ps.append(q4)
             Ns.append(n4)
+            c4 = np.zeros((len(C), 4), np.uint8)
+            c4[:, :3] = np.round(np.clip(C, 0, 1) * 255)
+            Cs.append(c4)
             Is.append(I.astype(np.uint16))
             accs.append({'bufferView': 0, 'byteOffset': n_vtx * 8, 'componentType': 5122, 'normalized': True,
                          'count': len(q4), 'type': 'VEC3', 'min': q.min(0).tolist(), 'max': q.max(0).tolist()})
             accs.append({'bufferView': 1, 'byteOffset': n_vtx * 4, 'componentType': 5120, 'normalized': True,
                          'count': len(n4), 'type': 'VEC3'})
-            accs.append({'bufferView': 2, 'byteOffset': n_idx * 2, 'componentType': 5123,
+            attrs = {'POSITION': len(accs) - 2, 'NORMAL': len(accs) - 1}
+            if has_col:
+                accs.append({'bufferView': 2, 'byteOffset': n_vtx * 4, 'componentType': 5121, 'normalized': True,
+                             'count': len(c4), 'type': 'VEC3'})
+                attrs['COLOR_0'] = len(accs) - 1
+            accs.append({'bufferView': 3 if has_col else 2, 'byteOffset': n_idx * 2, 'componentType': 5123,
                          'count': len(I), 'type': 'SCALAR'})
-            p['attributes'] = {'POSITION': len(accs) - 3, 'NORMAL': len(accs) - 2}
+            p['attributes'] = attrs
             p['indices'] = len(accs) - 1
             n_vtx += len(q4)
             n_idx += len(I)
@@ -155,15 +173,21 @@ def pack(src, dst, pos_bits=14, clip_name='mf-run'):
         nd.setdefault('children', []).append(len(j['nodes']) - 1)
     P = np.concatenate(Ps)
     N = np.concatenate(Ns)
+    C = np.concatenate(Cs)
     I = np.concatenate(Is)
-    if len(I) % 2:
+    # Bourrage par triangles dégénérés entiers : le codec d'index de meshopt travaille par
+    # triangles (compte multiple de 3) et le bufferView uint16 doit rester aligné sur 4 octets.
+    # Un seul index de bourrage (compte impair → +1) décalait le décodage : faces retournées.
+    while len(I) % 6:
         I = np.append(I, np.uint16(0))
     comp = bytearray()
     views = []
     fb = 0
-    for data, enc, stride, mode, tgt in ((P, _enc_vtx(P), 8, 'ATTRIBUTES', 34962),
-                                          (N, _enc_vtx(N), 4, 'ATTRIBUTES', 34962),
-                                          (I, _enc_idx(I), 2, 'TRIANGLES', 34963)):
+    streams = [(P, _enc_vtx(P), 8, 'ATTRIBUTES', 34962), (N, _enc_vtx(N), 4, 'ATTRIBUTES', 34962)]
+    if has_col:
+        streams.append((C, _enc_vtx(C), 4, 'ATTRIBUTES', 34962))
+    streams.append((I, _enc_idx(I), 2, 'TRIANGLES', 34963))
+    for data, enc, stride, mode, tgt in streams:
         while len(comp) % 4:
             comp.append(0)
         ext = {'buffer': 0, 'byteOffset': len(comp), 'byteLength': len(enc), 'byteStride': stride,
