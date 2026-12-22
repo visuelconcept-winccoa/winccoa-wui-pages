@@ -2075,6 +2075,8 @@ export class MfAtelierView extends LitElement {
     this.scene?.setMarkers(this.markers);
     this.applyDisplay();
     this.rebuildMachines();
+    // Saved as any other edit: an import only shown would come back as before at the next opening.
+    this.scheduleSave();
   }
 
   // --- live datapoint binding ------------------------------------------------

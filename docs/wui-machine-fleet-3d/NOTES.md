@@ -583,3 +583,10 @@ The Gantt and the stop-cause Pareto of `mf-machine-dashboard` also exist as two
 source `libs/wui-machine-fleet-3d/oa-data/WebUI/widgets-v2/MachineFleet/`), fed by the dashboard's historic
 `data-point` contexts instead of `dpGetPeriod`. See
 [docs/machine-fleet-widgets/README.md](../machine-fleet-widgets/README.md) and its NOTES.
+
+## JSON import is saved (fixed 2026-12)
+
+Importing an atelier JSON into the 3D view replaced the scene but never called
+`scheduleSave()`: the import was only shown, and the next opening came back to the
+stored atelier unless another edit followed. `onImportFile` now ends with
+`scheduleSave()`, with the same guards as any edit (edit lock, `displayOnly`).
