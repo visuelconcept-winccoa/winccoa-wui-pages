@@ -59,7 +59,7 @@ const HEADER_CONFIG = {
   }
 } as const;
 /** Atelier config fields traced in the audit trail (old → new); camera viewpoints + live state excluded. */
-const ATELIER_AUDIT_FIELDS = ['name', 'building', 'display', 'mappings', 'trsThresholds', 'machines'] as const;
+const ATELIER_AUDIT_FIELDS = ['name', 'building', 'display', 'mappings', 'trsThresholds', 'modelAnimations', 'machines'] as const;
 
 /** Project an atelier to its stable, auditable config (drops live machine state + camera viewpoints). */
 function projectAtelier(a: Atelier): Record<string, unknown> {
@@ -69,6 +69,7 @@ function projectAtelier(a: Atelier): Record<string, unknown> {
     display: a.display,
     mappings: a.mappings,
     trsThresholds: a.trsThresholds ?? [],
+    modelAnimations: a.modelAnimations ?? {},
     machines: a.machines.map((m) => projectMachine(m))
   };
 }

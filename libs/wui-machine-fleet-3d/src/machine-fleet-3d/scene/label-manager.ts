@@ -269,6 +269,8 @@ export class LabelManager {
   private personal = new Map<string, PersonalBubble>();
   /** Outside edit mode, the viewer may move and resize their own bubbles (#400; not in a display-only view). */
   private personalEdits = false;
+  /** Fired on a double click on a machine's bubble or dot, outside edit mode. */
+  onDoubleClick: ((id: string) => void) | null = null;
   /** Hover mode (#56): a bubble shows only for the machine under the pointer. */
   private hoverMode = false;
   /** The machine under the pointer on the canvas (its 3D model and a margin around it). */
@@ -302,6 +304,19 @@ export class LabelManager {
       this.hideEntry(entry);
       this.entries.push(entry);
     }
+  }
+
+  /** One machine rebuilt (its settings changed): its bubble anew, the others untouched. */
+  replaceMachine(machine: Machine): void {
+    const i = this.entries.findIndex((e) => e.machine.id === machine.id);
+    if (i >= 0) {
+      this.removeEntry(this.entries[i]);
+      this.entries.splice(i, 1);
+    }
+    if (machine.suppressLabel) return;
+    const entry = this.createEntry(machine);
+    this.hideEntry(entry);
+    this.entries.push(entry);
   }
 
   setEnabled(on: boolean): void {
@@ -414,12 +429,17 @@ export class LabelManager {
     };
     const dotEl = document.createElement('div');
     dotEl.className = 'mf-dot';
+    const onDouble = (): void => {
+      if (!this.editMode) this.onDoubleClick?.(machine.id);
+    };
     dotEl.addEventListener('pointerdown', onPick);
+    dotEl.addEventListener('dblclick', onDouble);
     dotEl.addEventListener('pointerenter', onEnter);
     dotEl.addEventListener('pointerleave', onLeave);
     const el = document.createElement('div');
     el.className = this.editMode ? 'mf-label mf-label--editable' : 'mf-label';
     applyBubbleSize(el, machine);
+    el.addEventListener('dblclick', onDouble);
     el.addEventListener('pointerenter', onEnter);
     el.addEventListener('pointerleave', onLeave);
     const nameEl = document.createElement('div');
@@ -442,6 +462,7 @@ export class LabelManager {
     el.addEventListener('pointerdown', (e) => (this.editMode || this.personalEdits ? this.dragBubble(entry, e) : onPick(e)));
     resizeEl.addEventListener('pointerdown', (e) => this.resizeBubble(entry, e));
     resetEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+    for (const handle of [resizeEl, resetEl]) handle.addEventListener('dblclick', (e) => e.stopPropagation());
     resetEl.addEventListener('click', (e) => {
       e.stopPropagation();
       if (!this.editMode) {
@@ -747,11 +768,13 @@ export class LabelManager {
   }
 
   private clearEntries(): void {
-    for (const e of this.entries) {
-      e.el.remove();
-      e.dotEl.remove();
-      e.leaderEl.remove();
-    }
+    for (const e of this.entries) this.removeEntry(e);
     this.entries = [];
+  }
+
+  private removeEntry(e: LabelEntry): void {
+    e.el.remove();
+    e.dotEl.remove();
+    e.leaderEl.remove();
   }
 }

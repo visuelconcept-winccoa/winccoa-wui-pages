@@ -65,7 +65,7 @@ html`<wui-fleet-3d-view atelier=${tab.fleetAtelierId} fill></wui-fleet-3d-view>`
 | `atelier` | — | The atelier id (`MachineFleet3D_<id>`) — the only input. Changing it releases the scene and loads the new atelier. |
 | `fill` | off | Take the whole width **and** height of the container (give the container a size; in a flex column, `flex: 1; min-height: 0`). Without it the element is `height: var(--wui-fleet-3d-view-height, 480px)`. |
 | `hide-toolbar` | off | Hide the view's top bar (atelier name, reset view, roof / labels / alerts-only, viewpoints, machine list, full screen). |
-| `hide-nav` | off | Hide the navigation pad (rotate / tilt / zoom / presets / 2D-3D) and the saved-viewpoint bar. The mouse / touch camera stays. |
+| `hide-nav` | off | Hide the navigation pad (rotate / tilt / zoom / presets / 2D-3D) and the saved-viewpoint bar (a button of the top bar then shows them). The mouse / touch camera stays. |
 
 **Display only.** The user can move the camera, see the live machine states and their labels,
 select a machine (its detail card: state, stop cause, parameters, KPIs), open the machine list,

@@ -101,7 +101,10 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   material `mf-accent` repainted with `MachineDef.color` (copied per machine), empty `mf-led` gets the
   state light (colour of the state, disconnected included; one cylinder geometry for every machine, one
   material per colour, both shared — 0.11.1), animation `mf-run` (else the first) plays while
-  the state is producing. How to make such a model: [BLENDER-MODELS.md](BLENDER-MODELS.md). Models are never
+  the state is producing. **Animations by state** (0.11.4): `Atelier.modelAnimations[model ref][mapping id][state]` =
+  `{ clip, once? }` (`clip: ''` = still) replaces that rule for a state, 'disconnected' included, for every machine of the
+  model with that mapping; a clip no longer in the model falls back to the rule (`ModelInstance.setState`). Set in the edit
+  panel (`mf-state-animations`), with a try-out that is not saved. How to make such a model: [BLENDER-MODELS.md](BLENDER-MODELS.md). Models are never
   part of the npm package: `dp:` resource or URL served by the web server.
 - **Rendering on demand** (`scene-controller.ts` `tick`, 0.11.0): a frame is drawn only when the camera's
   pose / projection / canvas size changed (compared at each animation frame — orbit, glides, 2D), when a
@@ -154,7 +157,28 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   (MutationObserver on `<html>`/`<body>`). The linear fog has the horizon's colour and starts past
   the whole building (orbit distance + its diagonal): no machine is ever fogged. The plan
   (orthographic) has no fog (pushed out of reach, not removed: that would recompile every material).
+  An atelier may have its own sky (`building.sky`, edit panel, Atelier tab): a preset of `SKY_PRESETS` or two
+  `#rrggbb` colours, the fog taking the horizon's; it then no longer follows the theme (`chosenSky`, null = the theme).
   Reflections stay the RoomEnvironment of `scene.environment`; the hemisphere light is unchanged.
+- **Edit mode and its panel** (0.11.4): outside it the atelier view only has the viewer's tools (display toggles, saved
+  views, list) and the « Edit » button (role `edit`; disabled while someone else holds the lock). `startEditing` takes the edit
+  lock and lays over the scene the tools (select and move, placement markers, add a symbol) and `mf-edit-panel`;
+  `stopEditing` makes the save still waiting, then gives the lock back. A frame around the
+  scene and a badge say so. The scene keeps its size and nothing of its overlay moves: the panel keeps clear of the saved
+  views and of the navigation pad. The detail card is not shown meanwhile. Dialogs are
+  writable in edit mode only.
+  - `mf-edit-panel` holds no data: it is given the atelier and tells the changed properties. Tabs: symbol, atelier (name, building,
+    sky, opening view), display, library, file (import, export, delete). The dense editors stay dialogs, opened from it.
+  - Changes are live: `showInScene` rebuilds at most every 80 ms, a symbol alone (`SceneController.replaceMachine`), the save
+    waits 500 ms. There is no Cancel.
+  - Its tab, side, width and open state are the user's (`loadEditPanel` / `saveEditPanel` of wui-fleet-core, key `editPanel` of
+    the `fleet-views` setting).
+  - In edit mode a click that does not move (5 px) selects the machine and shows its tab.
+- **Click on the selected machine** (`click-select.ts`, 0.11.4): lets it go after 300 ms, unless a second click makes it
+  a double click.
+- **Double click** (`scene/close-up.ts`, 0.11.4): on a machine (model, dot, bubble) outside edit mode, the camera
+  frames it as the panel's focus does, before its front (+Z of the model, turned by `rotationY`: `frontDirection`); again, back to the pose before. A camera moved away since (more than twice the
+  close-up's distance) or a 2D / 3D switch forgets the way back.
 - **Building** (`scene/building-builder.ts`, `scene/building-fade.ts`, 0.11.0): opaque ribbed cladding
   (walls, gables, roof); a shader rule fades, in a gradient, what stands between the camera and the orbit
   target — in front of the vertical plane through the target — and the walls seen face-on: full at the
@@ -186,19 +210,23 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   first ones, every size in `em`, so `MachineDef.bubbleScale` (0.6–2.5) scales the whole bubble;
   in edit mode a bubble is dragged to a spot of its own (`MachineDef.bubbleOffset`, px from the
   dot, kept at any zoom) and resized by its corner, ↺ back to automatic (#59).
-  `DisplayConfig.bubblesOnHover` (edit toolbar, eye — the atelier's, for everyone): a bubble shows
+  `DisplayConfig.bubblesOnHover` (edit panel, Display tab — the atelier's, for everyone): a bubble shows
   only while the pointer is over the machine's on-screen box + 16 px, or its dot / bubble (#56).
 - **Placement markers** (`Atelier.markers`, `MachineDef.markerId`, SDS 2.2 SL-IMP-02) are
   **location pins** (`scene/marker-pins.ts`): HTML overlay elements projected from their floor
-  point, the same size on screen at any zoom — no 3D post. They show in **edit mode only**. The
-  toolbar's pin button (role `edit`) places one: a ghost pin follows the pointer, a click on the
-  floor drops it ("Repère N"); in edit mode a pin is dragged, and a click on it opens its editor
+  point, the same size on screen at any zoom — no 3D post. They show in **edit mode only**, with the
+  markers tool (role `edit`), which places one: a ghost pin follows the pointer, a click on the
+  floor drops it ("Repère N"); a pin is dragged, and a click on it opens its editor
   (name, delete). A machine is bound to a marker in the machine dialog (marker + offset X / Z) and
   follows it (#58, #63).
 - **Viewpoints and default page** (#60): *public* viewpoints and default viewpoint stay in the
   atelier (`viewpoints`, `defaultViewpointId`), written by the role `edit`; every user also has
   *their own* (`wui-fleet-core` `user-views.ts`, user setting `fleet-views` → `WUI_MF_VIEWS`),
-  whose default wins for them. A viewpoint keeps its 2D / 3D mode. Default page: the user's own
+  whose default wins for them. A viewpoint keeps its 2D / 3D mode and, since 0.11.4, the filters
+  (`filter`, `states`) and the display toggles (`display`; absent in older ones: the current ones stay),
+  put back for the viewer only (`userDisplay`, `viewBubblesOnHover`), never in the atelier. They are in the bar of
+  `mf-view-tabs`: "+" saves, the selected view's menu renames, sets the default, updates, deletes;
+  the public ones are written with the role `views`. Default page: the user's own
   ("Ma page par défaut", their settings) else the public one (`Atelier.landing`, one atelier at
   most, role `edit`), opened on arriving at `/fleet-3d` (not when coming back from an atelier).
   No separate "public views" role: the atelier DP is written through `/api/fleet`, which checks
@@ -214,7 +242,7 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
     default of every atelier, DP **`MachineFleet3D_Settings`** (type of the same name, element
     `json`: `{ openingView: { mode, tilt, margin } }`), role **`configure`** (checked by
     `/api/fleet`, fleet-closures `fleetRules.ts`), traced in `AuditTrail_Fleet`;
-  - **atelier** — the "Vue d'ouverture" button of the toolbar (`mf-opening-dialog`):
+  - **atelier** — "Vue d'ouverture" in the edit panel, Atelier tab (`mf-opening-dialog`):
     `Atelier.opening = { front?, view? }` (no `view` = the module's), role `edit`.
 
   Both dialogs share `mf-opening-editor`: the three choice cards rendered live, tilt and margin
@@ -374,7 +402,7 @@ of the machine), stacked vertically, with a leader from the dot to the inner edg
 `placeBubblesAbove` if there are no bounds. Multiple KPIs stacked one per row.
 
 ### Camera glides and the showcase film (added 2026-10)
-- What a button asks of the camera — a preset (Top / Front / Side / Iso), "fly to machine"
+- What a button asks of the camera — a preset (top / front / left / right / isometric), "fly to machine"
   (a row of the machine list), a saved viewpoint, the default view, a rotate / tilt / zoom step —
   is eased (`OrbitController.glideTo`: 900 ms for a viewpoint, 320 ms for a step), so the eye
   follows where the camera goes. A drag or the wheel takes over at once, from where the camera
@@ -590,7 +618,7 @@ All OPEN until an admin assigns groups in `/app-security`
   `canEdit` boolean prop of `mf-atelier-overview` and `mf-atelier-view` (which no
   longer subscribe to `canEditFleet$` themselves; the shell owns both
   subscriptions). It hides every atelier mutation: create/import-demo (overview),
-  rename/delete atelier, move-machines edit mode, JSON import, viewpoint
+  the whole edit mode of an atelier (its button, tools and panel: rename, delete, building, JSON import), viewpoint
   save/rename/delete/default, machine add/edit/delete and the write side of the
   dialogs (`.canEdit` prop chain). The 3D view drops out of a live edit-mode
   session when the grant is revoked (`willUpdate` on `canEdit`).
@@ -599,7 +627,7 @@ All OPEN until an admin assigns groups in `/app-security`
   the `roleAi` prop).
 
 Read-only data (3D scene, cards, machine popups, dashboards, exports) is never
-unrendered by `edit`/`ai` — only by `view`.
+unrendered by `edit`/`ai` — only by `view`: without `edit`, the export is in the toolbar, not in the edit panel.
 
 ## Dashboard widgets (added 2026-09)
 

@@ -11,8 +11,12 @@
  * Its colours come from the iX theme (light or dark): {@link skyColors} mixes the theme's tokens,
  * resolved by the page (`--theme-color-1`, `-2`, `-info`, `-warning`, `-std-text`). Kept muted, so
  * the machines' state colours stay what stands out.
+ *
+ * An atelier may choose another sky (building configuration): a ready-made one ({@link SKY_PRESETS}) or
+ * two colours of its own; those do not follow the theme.
  */
 import { CanvasTexture, Color, LinearFilter, SRGBColorSpace } from 'three';
+import type { SkyConfig, SkyPreset } from '../types.js';
 
 /** The theme's tokens, as CSS colours (computed values). */
 export interface SkyTokens {
@@ -34,8 +38,31 @@ export interface SkyColors {
 }
 
 /** Where the gradient reaches the horizon's colour, from the top of the canvas (0..1). */
-const HORIZON_AT = 0.75;
+export const HORIZON_AT = 0.75;
 const HEIGHT = 256;
+
+/** The ready-made skies (`#rrggbb`). */
+export const SKY_PRESETS: Record<Exclude<SkyPreset, 'theme' | 'custom'>, { zenith: string; horizon: string }> = {
+  day: { zenith: '#4f8fc9', horizon: '#dcebf5' },
+  overcast: { zenith: '#8b98a5', horizon: '#d5dade' },
+  sunset: { zenith: '#3f4a7a', horizon: '#f0b48a' },
+  night: { zenith: '#070b18', horizon: '#26344f' }
+};
+
+/**
+ * The two colours of an atelier's own sky; null when it follows the theme (no choice, or a value out of
+ * shape: an atelier JSON is imported as it is).
+ */
+export function chosenSky(sky: SkyConfig | undefined): { zenith: string; horizon: string } | null {
+  if (!sky || sky.preset === 'theme') return null;
+  if (sky.preset !== 'custom') return Object.hasOwn(SKY_PRESETS, sky.preset) ? SKY_PRESETS[sky.preset] : null;
+  const { zenith, horizon } = sky;
+  return isHexColor(zenith) && isHexColor(horizon) ? { zenith, horizon } : null;
+}
+
+function isHexColor(value: unknown): value is string {
+  return typeof value === 'string' && /^#[\da-f]{6}$/i.test(value);
+}
 
 /** Relative luminance of a colour (linear components). */
 function luminance(c: Color): number {

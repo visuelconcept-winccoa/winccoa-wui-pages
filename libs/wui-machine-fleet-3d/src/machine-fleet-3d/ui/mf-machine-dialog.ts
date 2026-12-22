@@ -132,6 +132,8 @@ export class MfMachineDialog extends LitElement {
   /** Assets from the Asset Lifecycle Intelligence module, for the État-tab link. */
   @property({ attribute: false }) aliAssets: AliAssetInfo[] = [];
   @property({ attribute: false }) store: FleetStore | null = null;
+  /** The tab it opens on (index in TAB_LABELS). */
+  @property({ attribute: false }) startTab = 0;
   /** When false, the dialog is view-only: saving is disabled. */
   @property({ type: Boolean }) canEdit = true;
   /** WinCC OA API, to show each parameter's current value in the Parameters tab; none → '—'. */
@@ -286,7 +288,7 @@ export class MfMachineDialog extends LitElement {
   protected override willUpdate(changed: PropertyValues): void {
     if (changed.has('machine') && this.machine && this.working?.id !== this.machine.id) {
       this.working = structuredClone(this.machine);
-      this.tab = 0;
+      this.tab = this.startTab;
       this.iconPickerRow = -1;
       this.archiveStatus = new Map();
     }
@@ -629,7 +631,7 @@ export class MfMachineDialog extends LitElement {
           .value=${String(rotation)}
           @valueChange=${(e: IxValueEvent) => this.patch({ rotationY: Number(e.detail) })}
         >
-          ${ROTATIONS.map((r) => html`<ix-select-item label=${`${r}°`} value=${String(r)}></ix-select-item>`)}
+          ${[...new Set([...ROTATIONS, rotation])].sort((a, b) => a - b).map((r) => html`<ix-select-item label=${`${r}°`} value=${String(r)}></ix-select-item>`)}
         </ix-select>
         <ix-number-input
           label=${localize(MSG.machineDialog.scaleLabel)}

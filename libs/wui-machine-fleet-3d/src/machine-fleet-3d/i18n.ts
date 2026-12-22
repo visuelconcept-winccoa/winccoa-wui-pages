@@ -44,11 +44,6 @@ export const MSG = {
       "Repères d'implantation (axe, poste, borne…) · affichage : bouton repères · pose : clic sur le sol, repères affichés · déplacement : glisser le repère affiché · machine liée à un repère : le suit",
       'Platzierungsmarken dieser Ansicht (Achse, Arbeitsplatz, Orientierungspunkt…), mit der Marken-Schaltfläche angezeigt; angezeigt setzt ein Klick auf den Boden eine Marke, eine Marke wird zum Verschieben gezogen; eine davon platzierte Maschine folgt ihr'
     ),
-    toggle: ml(
-      'Placement markers: show (click on the floor to add one, drag to move, click to rename or delete) / hide',
-      "Repères d'implantation : afficher (cliquer sur le sol pour en ajouter, glisser pour déplacer, cliquer pour renommer ou supprimer) / masquer",
-      'Platzierungsmarken: anzeigen (auf den Boden klicken zum Hinzufügen, ziehen zum Verschieben, klicken zum Umbenennen oder Löschen) / ausblenden'
-    ),
     label: ml('Marker', 'Repère', 'Marke'),
     add: ml('Add a marker', 'Ajouter un repère', 'Marke hinzufügen'),
     none: ml('No marker yet.', 'Aucun repère.', 'Noch keine Marke.'),
@@ -108,11 +103,6 @@ export const MSG = {
       "Remettre l'encart à sa place et à sa taille automatiques",
       'Infoblase zurück an automatische Position und Größe'
     ),
-    hoverMode: ml(
-      'Bubbles on hover only (this atelier, for everyone)',
-      'Encarts au survol uniquement (cet atelier, pour tous)',
-      'Infoblasen nur beim Überfahren (diese Werkstatt, für alle)'
-    )
   },
   toPlace: {
     label: ml('To place', 'À placer', 'Zu platzieren'),
@@ -194,14 +184,7 @@ export const MSG = {
     backToAteliers: ml('Back to ateliers', 'Retour aux ateliers', 'Zurück zu den Werkstätten'),
     confirm: ml('Confirm', 'Valider', 'Bestätigen'),
     atelier: ml('Atelier', 'Atelier', 'Werkstatt'),
-    renameAtelier: ml("Rename the atelier", "Renommer l'atelier", 'Werkstatt umbenennen'),
-    deleteAtelier: ml("Delete the atelier", "Supprimer l'atelier", 'Werkstatt löschen'),
     resetView: ml('Reset the view', 'Réinitialiser la vue', 'Ansicht zurücksetzen'),
-    editMode: ml(
-      'Edit mode (move machines)',
-      'Mode édition (déplacer les machines)',
-      'Bearbeitungsmodus (Maschinen verschieben)'
-    ),
     roof: ml('Building roof', 'Toiture du bâtiment', 'Gebäudedach'),
     labels: ml('Machine labels', 'Étiquettes des machines', 'Maschinenbeschriftungen'),
     alertsOnly: ml(
@@ -210,16 +193,6 @@ export const MSG = {
       'Nur Warnungen anzeigen'
     ),
     viewpoints: ml('Viewpoints', 'Points de vue', 'Ansichtspunkte'),
-    graphicsCatalogGlb: ml(
-      'Graphics catalog (GLB / billboards)',
-      'Catalogue de graphiques (GLB / billboards)',
-      'Grafikkatalog (GLB / Billboards)'
-    ),
-    configureBuilding: ml(
-      'Configure the building',
-      'Configurer le bâtiment',
-      'Gebäude konfigurieren'
-    ),
     stateMappings: ml("State mappings", "Mappings d'état", 'Zustandszuordnungen'),
     importAtelier: ml(
       'Import the atelier (JSON)',
@@ -239,10 +212,11 @@ export const MSG = {
     defaultView: ml('Default view', 'Vue par défaut', 'Standardansicht'),
     zoomIn: ml('Zoom in', 'Zoom avant', 'Vergrößern'),
     zoomOut: ml('Zoom out', 'Zoom arrière', 'Verkleinern'),
-    presetTop: ml('Top', 'Dessus', 'Oben'),
-    presetFront: ml('Front', 'Face', 'Vorne'),
-    presetSide: ml('Side', 'Côté', 'Seite'),
-    presetIso: ml('Iso', 'Iso', 'Iso'),
+    presetTop: ml('Top view', 'Vue de dessus', 'Draufsicht'),
+    presetFront: ml('Front view', 'Vue de face', 'Vorderansicht'),
+    presetLeft: ml('Left side view', 'Vue de gauche', 'Ansicht von links'),
+    presetRight: ml('Right side view', 'Vue de droite', 'Ansicht von rechts'),
+    presetIso: ml('Isometric view', 'Vue isométrique', 'Isometrische Ansicht'),
     cameraModeToggle: ml(
       '3D view (perspective) / 2D (top)',
       'Vue 3D (perspective) / 2D (dessus)',
@@ -253,27 +227,24 @@ export const MSG = {
     myViews: ml('My views', 'Mes vues', 'Meine Ansichten'),
     myLanding: ml('Welcome atelier: for me', 'Atelier d’accueil : pour moi', 'Start-Atelier: für mich'),
     publicLanding: ml('Welcome atelier: for everyone', 'Atelier d’accueil : pour tous', 'Start-Atelier: für alle'),
-    noViewpoints: ml(
-      'No viewpoint saved',
-      'Aucun point de vue enregistré',
-      'Kein Ansichtspunkt gespeichert'
+    saveForMe: ml('Save for me', 'Sauver pour moi', 'Für mich speichern'),
+    saveForAll: ml('Save for everyone', 'Sauver pour tous', 'Für alle speichern'),
+    viewOptions: ml('View options', 'Options de la vue', 'Ansichtsoptionen'),
+    defaultForMe: ml('Set as my default view', 'Définir comme ma vue par défaut', 'Als meine Standardansicht festlegen'),
+    defaultForAll: ml(
+      'Set as default view for everyone',
+      'Définir comme vue par défaut pour tous',
+      'Als Standardansicht für alle festlegen'
+    ),
+    defaultRemove: ml('No longer the default view', 'Ne plus utiliser par défaut', 'Nicht mehr als Standard verwenden'),
+    updateView: ml(
+      'Update with the current position and filters',
+      'Mettre à jour avec la position et les filtres actuels',
+      'Mit aktueller Position und Filtern aktualisieren'
     ),
     goToView: ml('Go to this view', 'Aller à cette vue', 'Zu dieser Ansicht gehen'),
-    defaultViewpointOn: ml(
-      'Default view at load (click to remove)',
-      'Vue par défaut au chargement (cliquer pour retirer)',
-      'Standardansicht beim Laden (zum Entfernen klicken)'
-    ),
-    defaultViewpointOff: ml(
-      'Set as default view at load',
-      'Définir comme vue par défaut au chargement',
-      'Als Standardansicht beim Laden festlegen'
-    ),
-    refreshFromCamera: ml(
-      'Refresh from current camera view',
-      'Actualiser depuis la vue caméra actuelle',
-      'Von aktueller Kameraansicht aktualisieren'
-    ),
+    deleteViewHeading: ml('Delete the view', 'Supprimer la vue', 'Ansicht löschen'),
+    landing: ml('Welcome atelier', 'Atelier d’accueil', 'Start-Atelier'),
     rename: ml('Rename', 'Renommer', 'Umbenennen'),
     delete: ml('Delete', 'Supprimer', 'Löschen'),
     edit: ml('Edit', 'Éditer', 'Bearbeiten'),
@@ -784,7 +755,6 @@ export const MSG = {
     sampleFull: ml('Example: full atelier', 'Exemple : atelier plein', 'Beispiel: volle Werkstatt'),
     symbols: ml('symbols', 'symboles', 'Symbole'),
     noWebgl: ml('Preview unavailable (WebGL).', 'Aperçu indisponible (WebGL).', 'Vorschau nicht verfügbar (WebGL).'),
-    atelierButton: ml("Opening view", "Vue d'ouverture", 'Eröffnungsansicht'),
     atelierTitle: ml("Opening view of this atelier", "Vue d'ouverture de cet atelier", 'Eröffnungsansicht dieser Werkstatt'),
     useModule: ml('Use the module’s setting', 'Utiliser le réglage du module', 'Einstellung des Moduls verwenden'),
     own: ml('Setting specific to this atelier', 'Réglage propre à cet atelier', 'Eigene Einstellung dieser Werkstatt'),
@@ -798,10 +768,96 @@ export const MSG = {
     readOnly: ml('Read-only: your role does not allow this change.', 'Lecture seule : votre rôle ne permet pas ce changement.', 'Nur lesen: Ihre Rolle erlaubt diese Änderung nicht.'),
     saveFailed: ml('The module settings could not be saved.', 'Les paramètres du module n’ont pas pu être enregistrés.', 'Die Moduleinstellungen konnten nicht gespeichert werden.')
   },
+  edit: {
+    start: ml('Edit', 'Éditer', 'Bearbeiten'),
+    startHint: ml('Edit the atelier', "Éditer l'atelier", 'Werkstatt bearbeiten'),
+    mode: ml('Edit mode', 'Mode édition', 'Bearbeitungsmodus'),
+    reserved: ml('Atelier reserved for you.', 'Atelier réservé pour vous.', 'Werkstatt für Sie reserviert.'),
+    autoSave: ml(
+      'Changes are saved as you make them.',
+      'Les modifications sont enregistrées au fur et à mesure.',
+      'Änderungen werden laufend gespeichert.'
+    ),
+    done: ml('Done', 'Terminer', 'Fertig'),
+    tools: ml('Tools', 'Outils', 'Werkzeuge'),
+    toolSelect: ml('Select and move', 'Sélectionner et déplacer', 'Auswählen und verschieben'),
+    toolMarkers: ml('Placement markers', "Repères d'implantation", 'Platzierungsmarken'),
+    selectHint: ml(
+      'Click a symbol to set it up, drag it to move it',
+      'Cliquez sur un symbole pour le régler, glissez-le pour le déplacer',
+      'Symbol anklicken zum Einstellen, ziehen zum Verschieben'
+    ),
+    markersHint: ml(
+      'Click the floor to add a marker, drag a marker to move it, click it to rename or delete it',
+      'Cliquez sur le sol pour ajouter un repère, glissez un repère pour le déplacer, cliquez dessus pour le renommer ou le supprimer',
+      'Auf den Boden klicken fügt eine Marke hinzu, ziehen verschiebt sie, anklicken benennt sie um oder löscht sie'
+    ),
+    tabSymbol: ml('Symbol', 'Symbole', 'Symbol'),
+    tabAtelier: ml('Atelier', 'Atelier', 'Werkstatt'),
+    tabDisplay: ml('Display', 'Affichage', 'Anzeige'),
+    tabLibrary: ml('Library', 'Bibliothèque', 'Bibliothek'),
+    tabFile: ml('File', 'Fichier', 'Datei'),
+    swapSide: ml('Move to the other side', 'Changer de côté', 'Auf die andere Seite'),
+    closePanel: ml('Close the panel', 'Replier le panneau', 'Bereich schließen'),
+    resize: ml('Drag to set the width', 'Glisser pour régler la largeur', 'Ziehen, um die Breite einzustellen'),
+    noSymbol: ml(
+      'Click a symbol in the scene to show its settings.',
+      'Cliquez sur un symbole dans la scène pour afficher ses réglages.',
+      'Klicken Sie in der Szene auf ein Symbol, um seine Einstellungen anzuzeigen.'
+    ),
+    placement: ml('Placement and appearance', 'Placement et apparence', 'Platzierung und Aussehen'),
+    stateData: ml('State and data', 'État et données', 'Zustand und Daten'),
+    mapping: ml('State mapping', "Mapping d'état", 'Zustandszuordnung'),
+    editState: ml('Edit state and data…', 'Modifier état et données…', 'Zustand und Daten bearbeiten…'),
+    animations: ml('Animations', 'Animations', 'Animationen'),
+    animHint: ml(
+      'What the 3D model plays in each state. Applies to every machine with this model and this state mapping.',
+      "Ce que joue le modèle 3D dans chaque état. Vaut pour toutes les machines qui ont ce modèle et ce mapping d'état.",
+      'Was das 3D-Modell in jedem Zustand abspielt. Gilt für alle Maschinen mit diesem Modell und dieser Zustandszuordnung.'
+    ),
+    animNone: ml(
+      'This 3D model has no animation.',
+      "Ce modèle 3D ne contient pas d'animation.",
+      'Dieses 3D-Modell enthält keine Animation.'
+    ),
+    animAuto: ml('Automatic', 'Automatique', 'Automatisch'),
+    animHeld: ml('Still', 'Figée', 'Stillstehend'),
+    animOnce: ml('Play once, then hold', 'Jouer une fois, puis garder la pose', 'Einmal abspielen, dann halten'),
+    animTry: ml('Play on this machine', 'Lire sur cette machine', 'An dieser Maschine abspielen'),
+    animStop: ml('Stop', 'Arrêter', 'Anhalten'),
+    paramsKpi: ml('Parameters and KPI', 'Paramètres et KPI', 'Parameter und KPI'),
+    editParams: ml('Edit the parameters…', 'Modifier les paramètres…', 'Parameter bearbeiten…'),
+    editKpi: ml('Edit the KPI…', 'Modifier les KPI…', 'KPI bearbeiten…'),
+    allSettings: ml('All settings…', 'Tous les réglages…', 'Alle Einstellungen…'),
+    deleteSymbol: ml('Delete the symbol…', 'Supprimer le symbole…', 'Symbol löschen…'),
+    atelierName: ml('Atelier name', "Nom de l'atelier", 'Name der Werkstatt'),
+    building: ml('Building', 'Bâtiment', 'Gebäude'),
+    opening: ml('Opening view', "Vue d'ouverture", 'Startansicht'),
+    openingHint: ml(
+      'How the atelier is framed when no default view is set.',
+      "Le cadrage de l'atelier quand aucune vue par défaut n'est définie.",
+      'Der Bildausschnitt, wenn keine Standardansicht festgelegt ist.'
+    ),
+    editOpening: ml('Choose the opening view…', "Choisir la vue d'ouverture…", 'Startansicht wählen…'),
+    bubbles: ml('Machine bubbles', 'Bulles des machines', 'Maschinen-Sprechblasen'),
+    bubblesOnHover: ml('Show on hover only', 'Afficher seulement au survol', 'Nur beim Überfahren anzeigen'),
+    togglesHint: ml(
+      'While you edit, the roof, labels and alerts buttons at the top set the atelier for everyone.',
+      "Pendant l'édition, les boutons toiture, étiquettes et alertes du haut règlent l'atelier pour tous.",
+      'Während der Bearbeitung gelten die Schaltflächen Dach, Beschriftungen und Warnungen oben für alle.'
+    ),
+    editMappings: ml('Edit the mappings…', 'Modifier les mappings…', 'Zuordnungen bearbeiten…'),
+    libraryEmpty: ml('Nothing imported yet.', 'Rien d’importé pour le moment.', 'Noch nichts importiert.'),
+    openCatalog: ml('Open the catalog…', 'Ouvrir le catalogue…', 'Katalog öffnen…'),
+    importExport: ml('Import and export', 'Importer et exporter', 'Importieren und exportieren'),
+    deleteHint: ml(
+      'A reason is asked before the atelier is deleted.',
+      "Un motif est demandé avant la suppression de l'atelier.",
+      'Vor dem Löschen der Werkstatt wird nach einem Grund gefragt.'
+    ),
+    deleteAtelier: ml("Delete the atelier…", "Supprimer l'atelier…", 'Werkstatt löschen…')
+  },
   buildingDialog: {
-    title: ml('Building configuration', 'Configuration du bâtiment', 'Gebäudekonfiguration'),
-    close: ml('Close', 'Fermer', 'Schließen'),
-    apply: ml('Apply', 'Appliquer', 'Anwenden'),
     length: ml('Length (m)', 'Longueur (m)', 'Länge (m)'),
     width: ml('Width (m)', 'Largeur (m)', 'Breite (m)'),
     height: ml('Height (m)', 'Hauteur (m)', 'Höhe (m)'),
@@ -821,7 +877,16 @@ export const MSG = {
     colWhite: ml('White (RAL 9010)', 'Blanc (RAL 9010)', 'Weiß (RAL 9010)'),
     colAnthracite: ml('Anthracite', 'Anthracite', 'Anthrazit'),
     colYellow: ml('Safety yellow', 'Jaune sécurité', 'Sicherheitsgelb'),
-    colPetrol: ml('Petrol', 'Pétrole', 'Petrol')
+    colPetrol: ml('Petrol', 'Pétrole', 'Petrol'),
+    sky: ml('Sky', 'Ciel', 'Himmel'),
+    skyTheme: ml('Theme colours', 'Couleurs du thème', 'Farben des Themes'),
+    skyDay: ml('Clear day', 'Plein jour', 'Klarer Tag'),
+    skyOvercast: ml('Overcast', 'Couvert', 'Bedeckt'),
+    skySunset: ml('Sunset', 'Coucher de soleil', 'Sonnenuntergang'),
+    skyNight: ml('Night', 'Nuit', 'Nacht'),
+    skyCustom: ml('Custom', 'Personnalisé', 'Benutzerdefiniert'),
+    skyZenith: ml('Top colour', 'Couleur du haut', 'Farbe oben'),
+    skyHorizon: ml('Horizon colour', 'Couleur de l’horizon', 'Farbe am Horizont')
   },
   configPanel: {
     deleteMachineHeading: ml('Delete the symbol', 'Supprimer le symbole', 'Symbol löschen'),
@@ -1204,3 +1269,12 @@ export function notSavedMsg(user: string): string {
 /** The view's reload button (#402). */
 export const reloadAtelierLabel = ml('Reload', 'Recharger', 'Neu laden');
 
+
+/** Confirm-delete message for a saved view (plain string). */
+export function confirmDeleteViewMsg(name: string, everyone: boolean): string {
+  return localize(
+    everyone
+      ? ml(`Delete the view « ${name} » for everyone?`, `Supprimer la vue « ${name} » pour tous ?`, `Ansicht « ${name} » für alle löschen?`)
+      : ml(`Delete the view « ${name} »?`, `Supprimer la vue « ${name} » ?`, `Ansicht « ${name} » löschen?`)
+  );
+}

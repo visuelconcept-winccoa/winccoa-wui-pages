@@ -1,0 +1,490 @@
+// SPDX-FileCopyrightText: 2026 VISUEL CONCEPT
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * The panel of the edit mode, laid over the scene: vertical tabs (symbol, atelier, display, library, file) and, in each,
+ * sections that fold. Docked left or right, resized by its inner edge, closed and opened by its tabs. What is simple is
+ * edited here and shown at once in the scene; the dense editors stay large dialogs, opened from here.
+ *
+ * Keeps nothing but the sections folded: the atelier view owns the data and the panel's place (`prefs`). Events (none
+ * bubbles): `wui:panel` ({ prefs, done }: `done` false while the edge is dragged), `wui:rename` (name), `wui:building` and
+ * `wui:symbol-patch` (the changed properties), `wui:animation` and `wui:try` (mf-state-animations.ts), `wui:symbol-dialog` (tab of the dialog), `wui:command` ({@link EditCommand}).
+ */
+import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
+import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang-string.js';
+import { LitElement, css, html, nothing, type TemplateResult } from 'lit';
+import { customElement, property, state } from 'lit/decorators.js';
+import {
+  EDIT_PANEL_TABS,
+  EDIT_PANEL_WIDTH_MAX,
+  EDIT_PANEL_WIDTH_MIN,
+  type EditPanelPrefs,
+  type EditPanelTab
+} from '@visuelconcept-winccoa/wui-fleet-core/user-views.js';
+import { DEFAULT_BUILDING, type BuildingConfig, type GlbResource, type MachineDef, type StateAnimation, type StateDef, type StateMapping } from '../types.js';
+import { MSG, localize, localizeDir } from '../i18n.js';
+import './mf-building-form.js';
+import './mf-state-animations.js';
+import './mf-symbol-form.js';
+
+/** The GLB model of the selected symbol: its animations, and what they are for in each state. */
+export interface ModelAnimationsInfo {
+  clips: string[];
+  states: StateDef[];
+  chosen: Record<string, StateAnimation>;
+  /** The state whose animation is being tried out. */
+  trying: string | null;
+}
+
+/** What a button of the panel asks for. */
+export type EditCommand =
+  | 'opening'
+  | 'mappings'
+  | 'catalog'
+  | 'bubbles'
+  | 'import'
+  | 'export'
+  | 'delete-atelier'
+  | 'delete-symbol';
+
+const TABS: Record<EditPanelTab, MultiLangString> = {
+  symbol: MSG.edit.tabSymbol,
+  atelier: MSG.edit.tabAtelier,
+  display: MSG.edit.tabDisplay,
+  library: MSG.edit.tabLibrary,
+  file: MSG.edit.tabFile
+};
+/** Width (px) an arrow key gives or takes on the edge. */
+const WIDTH_KEY_STEP = 20;
+/** Tabs of the symbol dialog (mf-machine-dialog.ts). */
+const DIALOG_TAB = { general: 0, state: 1, params: 2, kpi: 5 };
+
+@customElement('mf-edit-panel')
+export class MfEditPanel extends LitElement {
+  static override readonly styles = [IXCoreStyles, panelStyles()];
+
+  @property({ attribute: false }) prefs!: EditPanelPrefs;
+  @property({ attribute: false }) atelierName = '';
+  @property({ attribute: false }) building: BuildingConfig = { ...DEFAULT_BUILDING };
+  /** The symbol selected in the scene, or null. */
+  @property({ attribute: false }) machine: MachineDef | null = null;
+  /** Absent: the symbol has no GLB model, or it is not read yet. */
+  @property({ attribute: false }) animations?: ModelAnimationsInfo;
+  @property({ attribute: false }) machines: MachineDef[] = [];
+  @property({ attribute: false }) mappings: StateMapping[] = [];
+  @property({ attribute: false }) glbResources: GlbResource[] = [];
+  @property({ attribute: false }) billboardResources: GlbResource[] = [];
+  @property({ type: Boolean }) bubblesOnHover = false;
+
+  /** Sections folded (true) or unfolded (false) by the user; absent, as they open. */
+  @state() private folded: Record<string, boolean> = {};
+  /** The atelier's name emptied: not told until it has one. */
+  @state() private nameEmptied = false;
+
+  override render(): TemplateResult {
+    const { tab, side, open, width } = this.prefs;
+    return html`
+      <div class="dock dock--${side}">
+        ${open
+          ? html`<section class="panel" id="panel" role="tabpanel" aria-label=${localize(TABS[tab])} style="width: ${width}px">
+              <div
+                class="edge"
+                role="separator"
+                tabindex="0"
+                aria-orientation="vertical"
+                aria-label=${localize(MSG.edit.resize)}
+                aria-valuemin=${EDIT_PANEL_WIDTH_MIN}
+                aria-valuemax=${EDIT_PANEL_WIDTH_MAX}
+                aria-valuenow=${width}
+                title=${localize(MSG.edit.resize)}
+                @pointerdown=${this.startResize}
+                @keydown=${this.onEdgeKey}
+              ></div>
+              <div class="head">
+                <ix-typography format="h4">${localizeDir(TABS[tab])}</ix-typography>
+                <ix-icon-button
+                  ghost
+                  size="16"
+                  icon="swap-left-right"
+                  title=${localize(MSG.edit.swapSide)}
+                  @click=${() => this.setPrefs({ side: side === 'right' ? 'left' : 'right' })}
+                ></ix-icon-button>
+                <ix-icon-button
+                  ghost
+                  size="16"
+                  icon="close"
+                  title=${localize(MSG.edit.closePanel)}
+                  @click=${() => this.setPrefs({ open: false })}
+                ></ix-icon-button>
+              </div>
+              <div class="body">${this.renderTab(tab)}</div>
+            </section>`
+          : nothing}
+        <div class="tabs" role="tablist" aria-orientation="vertical">
+          ${EDIT_PANEL_TABS.map((t) => {
+            const active = open && t === tab;
+            return html`<button
+              type="button"
+              role="tab"
+              class="tab ${active ? 'tab--active' : ''}"
+              aria-selected=${active ? 'true' : 'false'}
+              aria-controls="panel"
+              @click=${() => this.setPrefs({ tab: t, open: !active })}
+            >
+              ${localizeDir(TABS[t])}
+            </button>`;
+          })}
+        </div>
+      </div>
+    `;
+  }
+
+  private renderTab(tab: EditPanelTab): TemplateResult {
+    switch (tab) {
+      case 'symbol':
+        return this.renderSymbol();
+      case 'atelier':
+        return this.renderAtelier();
+      case 'display':
+        return this.renderDisplay();
+      case 'library':
+        return this.renderLibrary();
+      default:
+        return this.renderFile();
+    }
+  }
+
+  private renderSymbol(): TemplateResult {
+    const m = this.machine;
+    if (!m) return html`<p class="hint">${localizeDir(MSG.edit.noSymbol)}</p>`;
+    const form = (fields: string): TemplateResult => html`<mf-symbol-form
+      fields=${fields}
+      .machine=${m}
+      .siblings=${this.machines}
+      @wui:symbol-patch=${(e: CustomEvent<Partial<MachineDef>>) => this.emit('symbol-patch', e.detail)}
+    ></mf-symbol-form>`;
+    const mapping = this.mappings.find((x) => x.id === m.stateMappingId)?.name;
+    const params = (m.kpis ?? []).length;
+    const kpis = (m.kpiCalcs ?? []).length;
+    return html`
+      ${this.section('identity', MSG.machineDialog.identity, form('identity'))}
+      ${this.section('look', MSG.edit.placement, form('look'))}
+      ${this.section(
+        'state',
+        MSG.edit.stateData,
+        html`${mapping ? html`<div class="line"><span>${localizeDir(MSG.edit.mapping)}</span><b>${mapping}</b></div>` : nothing}
+          ${this.dialogButton(MSG.edit.editState, DIALOG_TAB.state)}`
+      )}
+      ${this.animations ? this.section('animations', MSG.edit.animations, this.renderAnimations(this.animations)) : nothing}
+      ${this.section(
+        'params',
+        MSG.edit.paramsKpi,
+        html`<div class="line"><span>${localizeDir(MSG.machineDialog.tabParams)}</span><b>${params}</b></div>
+          <div class="line"><span>${localizeDir(MSG.machineDialog.tabKpi)}</span><b>${kpis}</b></div>
+          ${this.dialogButton(MSG.edit.editParams, DIALOG_TAB.params)} ${this.dialogButton(MSG.edit.editKpi, DIALOG_TAB.kpi)}`,
+        false
+      )}
+      <div class="actions">
+        ${this.dialogButton(MSG.edit.allSettings, DIALOG_TAB.general)}
+        ${this.command('delete-symbol', MSG.edit.deleteSymbol, 'trashcan')}
+      </div>
+    `;
+  }
+
+  private renderAnimations(info: ModelAnimationsInfo): TemplateResult {
+    if (info.clips.length === 0) return html`<p class="hint">${localizeDir(MSG.edit.animNone)}</p>`;
+    return html`<p class="hint">${localizeDir(MSG.edit.animHint)}</p>
+      <mf-state-animations
+        .clips=${info.clips}
+        .states=${info.states}
+        .chosen=${info.chosen}
+        .trying=${info.trying}
+        @wui:animation=${(e: CustomEvent<unknown>) => this.emit('animation', e.detail)}
+        @wui:try=${(e: CustomEvent<string | null>) => this.emit('try', e.detail)}
+      ></mf-state-animations>`;
+  }
+
+  private renderAtelier(): TemplateResult {
+    const form = (fields: string): TemplateResult => html`<mf-building-form
+      fields=${fields}
+      .building=${this.building}
+      @wui:building=${(e: CustomEvent<Partial<BuildingConfig>>) => this.emit('building', e.detail)}
+    ></mf-building-form>`;
+    return html`
+      ${this.section(
+        'name',
+        MSG.edit.atelierName,
+        html`<ix-input
+          label=${localize(MSG.machineDialog.fieldName)}
+          class=${this.nameEmptied ? 'ix-invalid' : ''}
+          invalid-text=${this.nameEmptied ? localize(MSG.machineDialog.nameRequired) : ''}
+          .value=${this.nameEmptied ? '' : this.atelierName}
+          @valueChange=${(e: CustomEvent<string>) => this.onName(String(e.detail))}
+        ></ix-input>`,
+        false
+      )}
+      ${this.section('building', MSG.edit.building, form('building'))}
+      ${this.section('sky', MSG.buildingDialog.sky, form('sky'))}
+      ${this.section(
+        'opening',
+        MSG.edit.opening,
+        html`<p class="hint">${localizeDir(MSG.edit.openingHint)}</p>
+          ${this.command('opening', MSG.edit.editOpening)}`,
+        false
+      )}
+    `;
+  }
+
+  private renderDisplay(): TemplateResult {
+    return html`
+      ${this.section(
+        'bubbles',
+        MSG.edit.bubbles,
+        html`<ix-checkbox
+            label=${localize(MSG.edit.bubblesOnHover)}
+            .checked=${this.bubblesOnHover}
+            @checkedChange=${(e: CustomEvent<boolean>) => {
+              if (e.detail !== this.bubblesOnHover) this.emit('command', 'bubbles');
+            }}
+          ></ix-checkbox>
+          <p class="hint">${localizeDir(MSG.edit.togglesHint)}</p>`
+      )}
+      ${this.section(
+        'mappings',
+        MSG.view.stateMappings,
+        html`${this.mappings.map(
+            (m) => html`<div class="line"><span>${m.name}</span></div>`
+          )}
+          ${this.command('mappings', MSG.edit.editMappings)}`
+      )}
+    `;
+  }
+
+  private renderLibrary(): TemplateResult {
+    const list = (resources: GlbResource[]): TemplateResult =>
+      resources.length === 0
+        ? html`<p class="hint">${localizeDir(MSG.edit.libraryEmpty)}</p>`
+        : html`${resources.map((r) => html`<div class="line"><span>${r.name}</span></div>`)}`;
+    return html`
+      ${this.section('glb', MSG.graphicsCatalog.tabGlb, list(this.glbResources))}
+      ${this.section('billboards', MSG.graphicsCatalog.tabBillboards, list(this.billboardResources), false)}
+      <div class="actions">${this.command('catalog', MSG.edit.openCatalog, 'box-open')}</div>
+    `;
+  }
+
+  private renderFile(): TemplateResult {
+    return html`
+      ${this.section(
+        'json',
+        MSG.edit.importExport,
+        html`${this.command('import', MSG.view.importAtelier, 'download')}
+        ${this.command('export', MSG.view.exportAtelier, 'upload')}`
+      )}
+      ${this.section(
+        'delete',
+        MSG.view.delete,
+        html`<p class="hint">${localizeDir(MSG.edit.deleteHint)}</p>
+          ${this.command('delete-atelier', MSG.edit.deleteAtelier, 'trashcan')}`,
+        false
+      )}
+    `;
+  }
+
+  private section(id: string, label: MultiLangString, content: TemplateResult, opened = true): TemplateResult {
+    return html`<ix-blind
+      variant="outline"
+      label=${localize(label)}
+      .collapsed=${this.folded[id] ?? !opened}
+      @collapsedChange=${(e: CustomEvent<boolean>) => (this.folded = { ...this.folded, [id]: e.detail })}
+    >
+      <div class="fields">${content}</div>
+    </ix-blind>`;
+  }
+
+  private command(command: EditCommand, label: MultiLangString, icon?: string): TemplateResult {
+    return html`<ix-button variant="secondary" icon=${icon ?? nothing} @click=${() => this.emit('command', command)}
+      >${localize(label)}</ix-button
+    >`;
+  }
+
+  private dialogButton(label: MultiLangString, tab: number): TemplateResult {
+    return html`<ix-button variant="secondary" @click=${() => this.emit('symbol-dialog', tab)}>${localize(label)}</ix-button>`;
+  }
+
+  private onName(name: string): void {
+    this.nameEmptied = name.trim() === '';
+    if (!this.nameEmptied && name !== this.atelierName) this.emit('rename', name);
+  }
+
+  private readonly startResize = (down: PointerEvent): void => {
+    if (down.button !== 0) return;
+    down.preventDefault();
+    const start = this.prefs.width;
+    const towards = this.prefs.side === 'right' ? -1 : 1;
+    const move = (e: PointerEvent): void => this.setPrefs({ width: start + towards * (e.clientX - down.clientX) }, false);
+    const up = (): void => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      this.setPrefs({});
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
+  private readonly onEdgeKey = (e: KeyboardEvent): void => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const wider = (e.key === 'ArrowLeft') === (this.prefs.side === 'right');
+    this.setPrefs({ width: this.prefs.width + (wider ? WIDTH_KEY_STEP : -WIDTH_KEY_STEP) });
+  };
+
+  private setPrefs(change: Partial<EditPanelPrefs>, done = true): void {
+    const prefs = { ...this.prefs, ...change };
+    prefs.width = Math.round(Math.min(EDIT_PANEL_WIDTH_MAX, Math.max(EDIT_PANEL_WIDTH_MIN, prefs.width)));
+    this.emit('panel', { prefs, done });
+  }
+
+  private emit(name: string, detail: unknown): void {
+    this.dispatchEvent(new CustomEvent(`wui:${name}`, { detail }));
+  }
+}
+
+// eslint-disable-next-line max-lines-per-function -- single stylesheet literal
+function panelStyles() {
+  return css`
+    :host {
+      display: block;
+      pointer-events: none;
+      color: var(--theme-color-std-text);
+    }
+    .dock {
+      display: flex;
+      align-items: flex-start;
+      height: 100%;
+    }
+    .dock--left {
+      flex-direction: row-reverse;
+    }
+    .panel {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      box-sizing: border-box;
+      max-width: 100%;
+      min-width: 0;
+      max-height: 100%;
+      pointer-events: auto;
+      background: var(--theme-color-2);
+      border: 1px solid var(--theme-color-soft-bdr);
+      border-radius: var(--theme-default-border-radius);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+    }
+    .edge {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 0.5rem;
+      cursor: ew-resize;
+      touch-action: none;
+    }
+    .dock--right .edge {
+      left: -0.25rem;
+    }
+    .dock--left .edge {
+      right: -0.25rem;
+    }
+    .edge:hover,
+    .edge:focus-visible {
+      outline: none;
+      background: color-mix(in srgb, var(--theme-color-primary) 45%, transparent);
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.5rem 0.5rem 0.25rem 0.75rem;
+    }
+    .head ix-typography {
+      flex: 1;
+    }
+    .body {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 0.25rem 0.75rem 0.75rem;
+    }
+    .body > * {
+      flex-shrink: 0;
+    }
+    .fields,
+    .actions {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    .fields ix-input,
+    .fields ix-button,
+    .actions ix-button {
+      width: 100%;
+    }
+    .line {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.75rem;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .line span {
+      color: var(--theme-color-soft-text);
+    }
+    .hint {
+      margin: 0;
+      color: var(--theme-color-soft-text);
+    }
+    .tabs {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      flex-shrink: 0;
+      box-sizing: border-box;
+      max-height: 100%;
+      overflow-y: auto;
+      scrollbar-width: none;
+      padding: 0.5rem 0;
+      pointer-events: auto;
+    }
+    .tab {
+      appearance: none;
+      width: 2rem;
+      padding: 0.6rem 0;
+      font: inherit;
+      flex-shrink: 0;
+      writing-mode: vertical-rl;
+      line-height: 2rem;
+      white-space: nowrap;
+      cursor: pointer;
+      color: var(--theme-color-soft-text);
+      background: var(--theme-color-2);
+      border: 1px solid var(--theme-color-soft-bdr);
+      border-radius: var(--theme-default-border-radius);
+    }
+    .tab:hover {
+      color: var(--theme-color-std-text);
+    }
+    .tab:focus-visible {
+      outline: 1px solid var(--theme-color-focus-bdr);
+      outline-offset: 1px;
+    }
+    .tab--active,
+    .tab--active:hover {
+      font-weight: 600;
+      color: var(--theme-color-primary--contrast);
+      background: var(--theme-color-primary);
+      border-color: var(--theme-color-primary);
+    }
+  `;
+}

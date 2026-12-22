@@ -78,7 +78,7 @@ vi.mock('tsyringe', () => ({
 }));
 // The editing dialogs and overlays of the page: not part of the display-only view.
 vi.mock('./machine-fleet-3d/ui/mf-ai-prompt.js', () => ({}));
-vi.mock('./machine-fleet-3d/ui/mf-building-dialog.js', () => ({}));
+vi.mock('./machine-fleet-3d/ui/mf-edit-panel.js', () => ({}));
 vi.mock('./machine-fleet-3d/ui/mf-graphics-catalog.js', () => ({}));
 vi.mock('./machine-fleet-3d/ui/mf-machine-dashboard.js', () => ({}));
 vi.mock('./machine-fleet-3d/ui/mf-machine-dialog.js', () => ({}));
@@ -218,10 +218,10 @@ describe('<wui-fleet-3d-view>', () => {
     expect(live.subscribed).toBe(2);
     expect(inner?.shadowRoot?.textContent).toContain('Atelier usinage');
     const shown = icons(el);
-    for (const absent of ['arrow-left', 'pen', 'trashcan', 'move', 'upload', 'download', 'box-open', 'building1', 'configuration']) {
+    for (const absent of ['arrow-left', 'pen', 'trashcan', 'move', 'upload', 'download', 'box-open', 'building1', 'configuration', 'screenshot']) {
       expect(shown, absent).not.toContain(absent);
     }
-    for (const present of ['undo', 'home', 'label', 'warning', 'screenshot', 'app-menu', 'maximize', 'zoom-in']) {
+    for (const present of ['undo', 'home', 'label', 'warning', 'app-menu', 'maximize', 'zoom-in']) {
       expect(shown, present).toContain(present);
     }
     expect(inner?.shadowRoot?.querySelector('mf-ai-prompt')).toBeNull();

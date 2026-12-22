@@ -6,8 +6,8 @@
  *
  * Holds the labelled display toggles, the machine list (search field on top,
  * one compact row per machine with focus / edit / delete actions). The
- * placement markers are placed and edited on the view itself (pins, #63). Building
- * configuration lives in a separate dialog (`mf-building-dialog`); per-machine
+ * placement markers are placed and edited on the view itself (pins, #63). The
+ * atelier is configured in the edit panel (`mf-edit-panel`); per-machine
  * editing opens `mf-machine-dialog`. This component only lists and emits intent
  * — the page owns the source of truth.
  *

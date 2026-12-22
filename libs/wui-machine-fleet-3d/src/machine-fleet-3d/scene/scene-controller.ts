@@ -63,9 +63,11 @@ import {
   type MachineDef,
   type MachineState,
   type PlacementMarker,
+  type StateAnimation,
   type StateColorKey,
   type StateDef
 } from '../types.js';
+import { modelRef } from '../state-animations.js';
 import { AmbientOcclusion } from './ambient-occlusion.js';
 import { BuildingBuilder } from './building-builder.js';
 import { BuildingFade } from './building-fade.js';
@@ -79,9 +81,10 @@ import type { PersonalBubble } from '@visuelconcept-winccoa/wui-fleet-core/bubbl
 import { MarkerPins } from './marker-pins.js';
 import { MachineMaterials } from './machine-materials.js';
 import { BILLBOARD_CHILD, applyBillboardTexture, buildMachine } from './machine-factory.js';
-import { OrbitController } from './orbit-controller.js';
+import { OrbitController, type ViewPreset } from './orbit-controller.js';
 import { OUTLINE_LAYER, SelectionOutline } from './selection-outline.js';
-import { SkyBackdrop, skyColors, type SkyTokens } from './sky.js';
+import { CloseUp, frontDirection, type CameraPose } from './close-up.js';
+import { SkyBackdrop, chosenSky, skyColors, type SkyTokens } from './sky.js';
 import { symbolScale, type ScaledMachineDef } from '../symbol-scale.js';
 import {
   floorBox,
@@ -139,6 +142,8 @@ export class SceneController {
   /** States of the atelier: the LED colour and whether a GLB machine plays its run animation. */
   private stateDefs: StateDef[] = BUILTIN_STATES;
   private stateColors: Record<StateColorKey, string> = DEFAULT_STATE_COLOR_MAP;
+  /** The animation the atelier chose for a machine in a state. */
+  private stateAnimation: (machine: MachineDef, state: string) => StateAnimation | undefined = () => undefined;
   /**
    * On-demand rendering: a frame is due, the shadow map is due, the bubbles and lights are due (not for an
    * animation step), live values arrived and when they were last drawn, the last animation step, the last camera pose.
@@ -163,8 +168,12 @@ export class SceneController {
   private readonly outline = new SelectionOutline();
   /** Ambient occlusion of the 3D view (null: off, or the GPU cannot draw into half-float targets). */
   private ao: AmbientOcclusion | null = null;
+  /** The double click on a machine: close to it, then back. */
+  private readonly closeUp = new CloseUp();
   /** The sky gradient behind the view, in the theme's colours ({@link setSkyTheme}). */
   private readonly sky = new SkyBackdrop();
+  /** The theme's tokens, for an atelier whose sky follows the theme; null until the page gives them. */
+  private skyTokens: SkyTokens | null = null;
 
   private buildingGroup: Group | null = null;
   private roofGroup: Group | null = null;
@@ -241,10 +250,12 @@ export class SceneController {
     this.orbit.addWheelSurface(overlay);
     this.labels = new LabelManager(overlay, onSelect);
     this.labels.onRedraw = this.invalidateView;
+    this.labels.onDoubleClick = (id) => this.toggleCloseUp(id);
     this.pins = new MarkerPins(overlay, { camera: () => this.activeCamera(), canvas: () => this.canvas });
 
     canvas.addEventListener('pointerdown', this.onCanvasDown);
     canvas.addEventListener('click', this.onCanvasClick);
+    canvas.addEventListener('dblclick', this.onCanvasDoubleClick);
     // Capture phase so a machine drag in edit mode pre-empts the orbit camera.
     canvas.addEventListener('pointerdown', this.onEditDown, { capture: true });
     // Anything the pointer, the wheel or the keyboard does over the view may change what it shows
@@ -290,6 +301,7 @@ export class SceneController {
       z2: this.cfg.width / 2,
       height: this.cfg.height
     });
+    this.applySky();
     this.fitShadow();
     this.invalidate(true);
   }
@@ -388,6 +400,23 @@ export class SceneController {
     this.invalidate(true);
   }
 
+  /** One machine whose settings changed, rebuilt alone: the others are not touched (an edit shown while it is made). */
+  replaceMachine(def: MachineDef): void {
+    const i = this.machines.findIndex((m) => m.id === def.id);
+    if (i < 0) return;
+    const old = this.machines[i];
+    this.instances.get(def.id)?.dispose();
+    this.instances.delete(def.id);
+    this.machinesGroup.remove(old.mesh);
+    disposeObject(old.mesh);
+    const machine = this.createMachine(def);
+    this.machines[i] = machine;
+    machine.mesh.visible = !def.hidden && !this.filteredOut.has(def.id);
+    this.labels.replaceMachine(machine);
+    this.fitShadow();
+    this.invalidate(true);
+  }
+
   setRoofVisible(visible: boolean): void {
     if (this.roofGroup) this.roofGroup.visible = visible;
     this.invalidate(true);
@@ -431,8 +460,28 @@ export class SceneController {
     this.invalidate();
   }
 
+  /** What a GLB machine plays in a state (undefined: its run animation while producing); told again when it changes. */
+  setStateAnimations(chosen: (machine: MachineDef, state: string) => StateAnimation | undefined): void {
+    this.stateAnimation = chosen;
+    for (const m of this.machines) this.showState(m);
+    this.invalidate();
+  }
+
+  /** The names of the animations in a GLB model; none when it cannot be loaded. */
+  async animationsOf(ref: string): Promise<string[]> {
+    const model = await this.loadModel(ref)?.catch(() => null);
+    return [...new Set(model?.animations.map((a) => a.name) ?? [])];
+  }
+
+  /** Play an animation on a machine whatever its state, to see it (`null`: back to its state's). */
+  tryAnimation(id: string, animation: StateAnimation | null): void {
+    this.instances.get(id)?.tryOut(animation);
+    this.invalidate();
+  }
+
   /** Switch the scene camera type: '3d' = perspective, '2d' = orthographic. */
   setCameraMode(mode: '3d' | '2d'): void {
+    if (mode !== this.cameraMode) this.closeUp.reset();
     this.cameraMode = mode;
     // 2D is a plan: zoom and pan only, the angle stays straight down (#57).
     this.orbit.setPlanLock(mode === '2d');
@@ -450,10 +499,24 @@ export class SceneController {
   }
 
   focusMachine(id: string): void {
+    const pose = this.closePose(id);
+    if (pose) this.orbit.setFocus(pose.pos, pose.target);
+  }
+
+  /** Double click on a machine: close to it; again, back to the camera before (close-up.ts). */
+  private toggleCloseUp(id: string): void {
+    const near = this.closePose(id);
+    if (!near) return;
+    const pose = this.closeUp.toggle(id, this.orbit.getGoal(), near);
+    this.orbit.setFocus(pose.pos, pose.target);
+  }
+
+  /** The camera close to a machine, before its front (its own +Z), all of it in view; null for a hidden one. */
+  private closePose(id: string): CameraPose | null {
     const m = this.machines.find((x) => x.id === id);
     // Hidden machines are not drawn in the scene, so there is nothing to frame —
     // keep the current viewpoint (the popup still opens via the selection).
-    if (!m || m.hidden) return;
+    if (!m || m.hidden) return null;
     // Frame the whole machine: fit its current bounding sphere into the view
     // frustum, rather than flying to a fixed (too-close) offset.
     const box = new Box3().setFromObject(m.mesh);
@@ -464,9 +527,8 @@ export class SceneController {
     const halfH = Math.atan(Math.tan(halfV) * this.camera.aspect);
     const FIT_MARGIN = 1.3;
     const dist = (radius / Math.min(Math.sin(halfV), Math.sin(halfH))) * FIT_MARGIN;
-    const dir = new Vector3(1, 0.75, 1).normalize();
-    const pos = center.clone().add(dir.multiplyScalar(dist));
-    this.orbit.setFocus([pos.x, pos.y, pos.z], [center.x, center.y, center.z]);
+    const pos = new Vector3(...frontDirection(m.mesh.rotation.y)).multiplyScalar(dist).add(center);
+    return { pos: [pos.x, pos.y, pos.z], target: [center.x, center.y, center.z] };
   }
 
   /**
@@ -504,7 +566,7 @@ export class SceneController {
     this.orbit.panBy(dx, dy);
   }
 
-  setView(preset: 'top' | 'front' | 'side' | 'iso'): void {
+  setView(preset: ViewPreset): void {
     this.orbit.setView(preset);
   }
 
@@ -531,10 +593,21 @@ export class SceneController {
 
   /**
    * The sky and the fog in the colours of the iX theme (light or dark), from its tokens as the page
-   * resolves them; called again when the theme changes. The fog is the horizon's colour.
+   * resolves them; called again when the theme changes. An atelier with its own sky
+   * (`BuildingConfig.sky`) keeps it.
    */
   setSkyTheme(tokens: SkyTokens): void {
-    const colors = skyColors(tokens);
+    this.skyTokens = tokens;
+    this.applySky();
+  }
+
+  /** The atelier's own sky, else the theme's. The fog is the horizon's colour. */
+  private applySky(): void {
+    const own = chosenSky(this.cfg.sky);
+    const colors = own
+      ? { zenith: new Color(own.zenith), horizon: new Color(own.horizon) }
+      : this.skyTokens && skyColors(this.skyTokens);
+    if (!colors) return;
     this.sky.setColors(colors);
     this.scene.background = this.sky.texture;
     (this.scene.fog as Fog).color.copy(colors.horizon);
@@ -677,6 +750,7 @@ export class SceneController {
     this.instances.clear();
     this.canvas.removeEventListener('pointerdown', this.onCanvasDown);
     this.canvas.removeEventListener('click', this.onCanvasClick);
+    this.canvas.removeEventListener('dblclick', this.onCanvasDoubleClick);
     this.canvas.removeEventListener('pointerdown', this.onEditDown, { capture: true });
     window.removeEventListener('pointermove', this.onEditMove);
     window.removeEventListener('pointerup', this.onEditUp);
@@ -805,10 +879,9 @@ export class SceneController {
       suppressLabel: def.hidden ?? false,
       accentConfig: this.accentConfigFor(def)
     };
-    if (def.type === 'glb' && def.glbUrl) this.loadGlb(machine, def.glbUrl, true);
-    // No model of its own: the model of its family, when there is one (familyGlbUrl) — when the
-    // project has not imported it, the machine keeps its procedural model.
-    else if (def.type !== 'billboard' && def.familyGlbUrl) this.loadGlb(machine, def.familyGlbUrl, false);
+    // Not imported in the project, the model of its family leaves the machine its procedural model.
+    const ref = modelRef(def);
+    if (ref) this.loadGlb(machine, ref, ref === def.glbUrl);
     if (def.type === 'billboard' && def.billboardUrl) this.loadBillboard(machine, def.billboardUrl);
     return machine;
   }
@@ -825,11 +898,7 @@ export class SceneController {
    * family model leaves the shape it already has.
    */
   private loadGlb(machine: Machine, ref: string, fallback: boolean): void {
-    const resolver = this.resourceResolver;
-    if (!this.isDirectUrl(ref) && !resolver) return;
-    const resolve = (): Promise<string | undefined> =>
-      this.isDirectUrl(ref) || !resolver ? Promise.resolve(ref) : resolver(ref);
-    void this.models.load(ref, resolve).then(
+    void this.loadModel(ref)?.then(
       (model) => {
         // The machines were rebuilt meanwhile: this one is no longer shown.
         if (!this.machines.includes(machine)) return;
@@ -838,6 +907,12 @@ export class SceneController {
       },
       keepPlaceholderOnError
     );
+  }
+
+  private loadModel(ref: string): Promise<LoadedModel | null> | undefined {
+    const resolver = this.resourceResolver;
+    if (this.isDirectUrl(ref)) return this.models.load(ref, () => Promise.resolve(ref));
+    return resolver ? this.models.load(ref, () => resolver(ref)) : undefined;
   }
 
   /** Resolve the reference if needed, then apply the billboard icon texture. */
@@ -926,14 +1001,15 @@ export class SceneController {
     this.invalidate(true);
   }
 
-  /** A GLB machine shows its state: LED colour, run animation while producing. */
+  /** A GLB machine shows its state: LED colour, and the animation of that state. */
   private showState(machine: Machine): void {
     const instance = this.instances.get(machine.id);
     if (!instance) return;
     const offline = isDisconnected(machine);
-    const color = this.stateColors[offline ? 'disconnected' : machine.state] ?? UNKNOWN_STATE_COLOR;
+    const state = offline ? 'disconnected' : machine.state;
+    const color = this.stateColors[state] ?? UNKNOWN_STATE_COLOR;
     const running = !offline && (this.stateDefs.find((s) => s.key === machine.state)?.running ?? machine.state === 'ok');
-    instance.setState(color, running);
+    instance.setState(color, running, this.stateAnimation(machine, state));
   }
 
   private accentConfigFor(def: MachineDef): AccentConfig | undefined {
@@ -966,7 +1042,7 @@ export class SceneController {
     }
   }
 
-  /** A click (not a drag): a machine is selected (not in edit mode); markers shown, the floor gets a new marker (#379). */
+  /** A click (not a drag): a machine is selected (in edit mode, by onEditUp); markers shown, the floor gets a new marker (#379). */
   private handleCanvasClick(e: MouseEvent): void {
     if (Math.hypot(e.clientX - this.downX, e.clientY - this.downY) > DRAG_THRESHOLD_PX) return;
     const m = this.machineAt(e);
@@ -980,6 +1056,13 @@ export class SceneController {
     const p = this.pins.floorPointAt(e);
     if (p) this.onMarkerAdd(p.x, p.z);
   }
+
+  /** A double click on a machine, outside edit mode: the camera close to it, or back. */
+  private readonly onCanvasDoubleClick = (e: MouseEvent): void => {
+    if (this.editMode) return;
+    const m = this.machineAt(e);
+    if (m) this.toggleCloseUp(m.id);
+  };
 
   private setPointer(e: MouseEvent): void {
     const rect = this.canvas.getBoundingClientRect();
@@ -1257,6 +1340,8 @@ export class SceneController {
     if (!m) return;
     this.dragging = m;
     this.dragMoved = false;
+    this.downX = e.clientX;
+    this.downY = e.clientY;
     this.dragPlane.constant = -m.mesh.position.y; // floor plane at the machine's height
     e.stopImmediatePropagation();
     e.preventDefault();
@@ -1267,6 +1352,8 @@ export class SceneController {
   private readonly onEditMove = (e: PointerEvent): void => {
     const m = this.dragging;
     if (!m) return;
+    // A click that trembles selects the machine, it does not move it.
+    if (!this.dragMoved && Math.hypot(e.clientX - this.downX, e.clientY - this.downY) <= DRAG_THRESHOLD_PX) return;
     this.setPointer(e);
     this.raycaster.setFromCamera(this.pointer, this.activeCamera());
     if (this.raycaster.ray.intersectPlane(this.dragPlane, this.dragPoint)) {
@@ -1285,9 +1372,9 @@ export class SceneController {
     this.dragging = null;
     window.removeEventListener('pointermove', this.onEditMove);
     window.removeEventListener('pointerup', this.onEditUp);
-    if (m && this.dragMoved) {
-      this.onMachineMove?.(m.id, m.mesh.position.x, m.mesh.position.z);
-    }
+    if (!m) return;
+    if (this.dragMoved) this.onMachineMove?.(m.id, m.mesh.position.x, m.mesh.position.z);
+    else this.onSelect(m.id);
   };
 }
 

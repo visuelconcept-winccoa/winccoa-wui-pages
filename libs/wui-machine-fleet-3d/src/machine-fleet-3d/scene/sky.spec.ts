@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Color } from 'three';
-import { skyColors } from './sky.js';
+import { SKY_PRESETS, chosenSky, skyColors } from './sky.js';
 
 const lum = (c: Color): number => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 
@@ -27,5 +27,23 @@ describe('skyColors', () => {
 
   it('light theme: the horizon stays the light page background', () => {
     expect(lum(skyColors(LIGHT).horizon)).toBeGreaterThan(0.7);
+  });
+});
+
+describe('chosenSky', () => {
+  it('follows the theme without a choice', () => {
+    expect(chosenSky(undefined)).toBeNull();
+    expect(chosenSky({ preset: 'theme' })).toBeNull();
+  });
+
+  it('gives the colours of a ready-made sky, and the user’s own', () => {
+    expect(chosenSky({ preset: 'night' })).toEqual(SKY_PRESETS.night);
+    expect(chosenSky({ preset: 'custom', zenith: '#102030', horizon: '#A0B0C0' })).toEqual({ zenith: '#102030', horizon: '#A0B0C0' });
+  });
+
+  it('follows the theme for a value out of shape', () => {
+    expect(chosenSky({ preset: 'custom', zenith: '#102030' })).toBeNull();
+    expect(chosenSky({ preset: 'custom', zenith: 'red;', horizon: '#a0b0c0' })).toBeNull();
+    expect(chosenSky({ preset: 'toString' as 'day' })).toBeNull();
   });
 });

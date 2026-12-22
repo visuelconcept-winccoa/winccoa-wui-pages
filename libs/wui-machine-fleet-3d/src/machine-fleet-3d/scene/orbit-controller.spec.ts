@@ -46,6 +46,19 @@ describe('OrbitController user moves (#72)', () => {
     expect(moves()).toBe(8);
   });
 
+  it('the left and right views look at the target from either side, level', () => {
+    const { o } = orbit();
+    o.frame({ ...POSE, target: [0, 0, 0] }, { immediate: true });
+    o.setView('right');
+    const right = o.getPose().pos;
+    o.setView('left');
+    const left = o.getPose().pos;
+    expect(right[0]).toBeGreaterThan(100);
+    expect(left[0]).toBeCloseTo(-right[0], 3);
+    expect(left[1]).toBeCloseTo(right[1], 3);
+    expect(left[2]).toBeCloseTo(0, 3);
+  });
+
   it('an immediate framing places the camera at once on the pose', () => {
     const { o, camera } = orbit();
     o.frame(POSE, { immediate: true });

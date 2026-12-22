@@ -11,6 +11,8 @@
  *   the machine's state is added there (one geometry for every machine, one material per colour);
  * - animation **`mf-run`** (else the first clip): played while the machine is producing, paused
  *   otherwise. Each instance starts at a random time so identical machines do not move in step.
+ *   The atelier may choose another of the model's animations for a state (`Atelier.modelAnimations`);
+ *   one gives way to the other in a short fade.
  *
  * Nothing is required: a GLB without these names shows as it is, still and unrecoloured.
  *
@@ -19,10 +21,13 @@
  */
 import {
   type AnimationAction,
+  type AnimationClip,
   AnimationMixer,
   Color,
   CylinderGeometry,
   type Group,
+  LoopOnce,
+  LoopRepeat,
   type Material,
   Mesh,
   MeshStandardMaterial,
@@ -32,10 +37,21 @@ import {
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { SHARED_KEY } from './dispose.js';
 import type { LoadedModel } from './model-cache.js';
+import type { StateAnimation } from '../types.js';
 
 export const ACCENT_MATERIAL = 'mf-accent';
 export const LED_NODE = 'mf-led';
 export const RUN_CLIP = 'mf-run';
+
+/** Time (s) an animation takes to give way to the next one. */
+const FADE_S = 0.4;
+
+/** What the model does: a clip, played or held, in a loop or once; `null`: it holds the pose it has. */
+interface Motion {
+  clip: string;
+  once: boolean;
+  paused: boolean;
+}
 
 const LED_RADIUS = 0.075;
 const LED_LENGTH = 0.24;
@@ -66,12 +82,21 @@ function ledMaterial(color: string): MeshStandardMaterial {
 export class ModelInstance {
   readonly root: Group;
   private readonly mixer: AnimationMixer | null = null;
-  private readonly action: AnimationAction | null = null;
+  private readonly clips: readonly AnimationClip[];
   private readonly led: Mesh | null = null;
-  /** The nodes the animation moves: their matrices are composed at each step. */
-  private readonly moved: Object3D[] = [];
+  private action: AnimationAction | null = null;
+  /** Animations giving way to the current one, and the time left (s). */
+  private readonly fading = new Set<AnimationAction>();
+  private fadeLeft = 0;
+  /** The nodes a clip moves: their matrices are composed at each step. */
+  private readonly nodes = new Map<AnimationClip, Object3D[]>();
+  /** What the state asks for (undefined: no state yet), and what is tried out instead (the edit panel). */
+  private wanted: Motion | null | undefined;
+  private tried: Motion | null = null;
+  private shown = '';
 
   constructor(model: LoadedModel, accent?: string) {
+    this.clips = model.animations;
     this.root = cloneSkinned(model.scene) as Group;
     if (accent) this.recolor(accent);
 
@@ -81,37 +106,104 @@ export class ModelInstance {
       anchor.add(this.led);
     }
 
-    const clip = model.animations.find((a) => a.name === RUN_CLIP) ?? model.animations[0];
-    if (clip) {
-      this.mixer = new AnimationMixer(this.root);
-      this.action = this.mixer.clipAction(clip);
-      this.action.play();
-      this.action.time = Math.random() * clip.duration;
-      this.action.paused = true;
-      const names = new Set(clip.tracks.map((t) => PropertyBinding.parseTrackName(t.name).nodeName));
-      for (const name of names) {
-        const node = this.root.getObjectByName(name);
-        if (node) this.moved.push(node);
-      }
-    }
+    if (model.animations.length > 0) this.mixer = new AnimationMixer(this.root);
   }
 
-  /** True while the model moves (producing, with an animation). */
+  /** True while the model moves: an animation plays, or gives way to another. */
   get animating(): boolean {
-    return Boolean(this.action && !this.action.paused);
+    return this.fadeLeft > 0 || Boolean(this.action && !this.action.paused);
   }
 
-  /** Show the machine's state: the LED colour, and the animation running only while producing. */
-  setState(color: string, running: boolean): void {
+  /**
+   * Show the machine's state: the LED colour, and the animation the atelier chose for it — else (none chosen, or no
+   * longer in the model) the run animation, played only while producing.
+   */
+  setState(color: string, running: boolean, chosen?: StateAnimation): void {
     if (this.led) this.led.material = ledMaterial(color);
-    if (this.action) this.action.paused = !running;
+    const first = this.wanted === undefined;
+    if (chosen?.clip === '') this.wanted = null;
+    else if (chosen && this.clip(chosen.clip)) this.wanted = { clip: chosen.clip, once: Boolean(chosen.once), paused: false };
+    else {
+      const run = this.clip(RUN_CLIP) ?? this.clips[0];
+      this.wanted = run ? { clip: run.name, once: false, paused: !running } : null;
+    }
+    if (!this.tried) this.show(this.wanted, first);
   }
 
-  /** Advance the animation by `dt` seconds, and compose the matrices of the nodes it moved. */
+  /** Play an animation whatever the state, to see it (`null`: back to the state's). */
+  tryOut(animation: StateAnimation | null): void {
+    this.tried = animation && this.clip(animation.clip) ? { clip: animation.clip, once: Boolean(animation.once), paused: false } : null;
+    this.shown = '';
+    this.show(this.tried ?? this.wanted ?? null, false);
+  }
+
+  /** Advance the animations by `dt` seconds, and compose the matrices of the nodes they moved. */
   advance(dt: number): void {
     if (!this.animating) return;
     this.mixer?.update(dt);
-    for (const node of this.moved) node.updateMatrix();
+    const moved = [...this.fading];
+    this.fadeLeft = Math.max(0, this.fadeLeft - dt);
+    if (this.fadeLeft === 0) {
+      // Out of the mix: the nodes only they moved are back where the model has them.
+      for (const action of this.fading) action.stop();
+      this.fading.clear();
+    }
+    if (this.action) moved.push(this.action);
+    for (const action of moved) for (const node of this.nodesOf(action.getClip())) node.updateMatrix();
+  }
+
+  private clip(name: string): AnimationClip | undefined {
+    return this.clips.find((c) => c.name === name);
+  }
+
+  /** `first`: the state the machine is in when it appears — a clip played once is already over. */
+  private show(motion: Motion | null, first: boolean): void {
+    const key = motion ? `${motion.clip}|${motion.once}|${motion.paused}` : '-';
+    if (key === this.shown) return;
+    this.shown = key;
+    if (!motion) {
+      if (this.action) this.action.paused = true;
+      return;
+    }
+    const clip = this.clip(motion.clip);
+    if (!clip || !this.mixer) return;
+    const next = this.mixer.clipAction(clip);
+    const before = this.action;
+    const resumed = next === before && !motion.once && next.loop === LoopRepeat;
+    if (!resumed) {
+      next.reset();
+      next.setLoop(motion.once ? LoopOnce : LoopRepeat, motion.once ? 1 : Infinity);
+      next.clampWhenFinished = true;
+      next.setEffectiveWeight(1);
+      next.play();
+      // In a loop from the start: identical machines do not move in step.
+      if (!motion.once && !before) next.time = Math.random() * clip.duration;
+      if (before && before !== next) {
+        this.fading.delete(next);
+        this.fading.add(before);
+        before.fadeOut(FADE_S);
+        next.fadeIn(FADE_S);
+        this.fadeLeft = FADE_S;
+      }
+    }
+    next.paused = motion.paused;
+    this.action = next;
+    if (motion.once && first) {
+      next.time = clip.duration;
+      next.paused = true;
+      this.mixer.update(0);
+      for (const node of this.nodesOf(clip)) node.updateMatrix();
+    }
+  }
+
+  private nodesOf(clip: AnimationClip): Object3D[] {
+    let nodes = this.nodes.get(clip);
+    if (!nodes) {
+      const names = new Set(clip.tracks.map((t) => PropertyBinding.parseTrackName(t.name).nodeName));
+      nodes = [...names].map((name) => this.root.getObjectByName(name)).filter((n): n is Object3D => Boolean(n));
+      this.nodes.set(clip, nodes);
+    }
+    return nodes;
   }
 
   /** Stop the animation; the meshes are disposed with the scene (shared ones excepted). */

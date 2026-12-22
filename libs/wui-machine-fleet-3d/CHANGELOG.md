@@ -5,7 +5,20 @@
 
 ## 0.11.4 — unreleased
 
-The 3D view looks better at no cost per frame, and an atelier JSON import is saved.
+The atelier has an edit mode, the 3D view looks better at no cost per frame, and an atelier JSON import is saved.
+
+- **Edit mode**: « Edit » reserves the atelier and lays the editing tools over the scene, « Done » gives it back. The
+  toolbar only keeps the viewer's tools. A small palette (select and move, markers, add a symbol) faces a panel with tabs —
+  symbol, atelier, display, library, file — which moves to either side, resizes and closes, and stays as each user left it.
+- **A GLB model's animations are given to the states**: the Symbol tab lists the state mapping's states, each automatic
+  (`mf-run` while producing, as before), still, or one of the model's animations, in a loop or once; a button plays it on
+  the machine. One setting for every machine with that model and mapping, saved in the atelier. `glbpack.py` now keeps
+  several animations, gathered by name (`clip_name="mf-run"` for the former single one).
+- **Building, sky and the everyday settings of a symbol are set in the panel, live**: seen at once in the scene and saved as
+  they are made. The Building configuration dialog is gone (and its Cancel with it).
+- **Symbols are selected in edit mode too**: a click shows the settings, a drag moves; a trembling click no longer moves.
+- **The last change is saved when the view is left** at once: made less than half a second before, it was lost.
+- **Without the role `edit`**, the read-only buttons to the building, opening view, mappings and catalog are gone; the export stays.
 
 - **Neutral tone mapping** (Khronos PBR Neutral) instead of ACES: the palette's and the states' colours are no longer
   shifted or greyed.
@@ -16,6 +29,22 @@ The 3D view looks better at no cost per frame, and an atelier JSON import is sav
 - **Sky and fog**: a vertical gradient behind the 3D view, in the colours of the iX theme (light or dark, followed
   live), and a far linear fog of the horizon's colour that starts past the whole building (no machine is ever
   fogged). The terrain only takes the shadows. The plan (2D) has no fog.
+- **The sky is chosen per atelier** (edit panel): the theme's colours (default), clear day, overcast,
+  sunset, night, or two colours of one's own (top and horizon), with a preview. Saved in the atelier
+  (`building.sky`), exported and imported with it. Requires wui-fleet-core `^0.3.8`.
+- **Double click on a machine** (its model, dot or bubble; not in edit mode): the camera goes close to it; again, back
+  to where it was. From one machine to another, the way back stays the view before the first one.
+- **The saved views are managed from their bar**, the way GitHub does a project's: the views for everyone then the user's own at the bottom of the
+  scene, "+" saving the current one (for me, for everyone: role `views`) and asking its name, and a menu on the selected view — rename,
+  default view, update, delete (confirmed). The selected view is filled, the others outlined. The list of views of the toolbar is gone; its button keeps the welcome atelier.
+- **A saved view keeps the filters** (tags and states) **and the display toggles** (roof, labels, alerts only, bubbles
+  on hover) and puts them back, for the viewer only: the atelier's own settings do not change. A view saved before leaves them as they are.
+- **A more compact navigation pad**: the fixed views are around the arrows, each on the side it looks from, as cube
+  icons with the face seen filled; the side view is now two, left and right.
+- **A click on the selected machine lets it go**: its outline and its detail card are removed (after 0.3 s: a double
+  click keeps it selected).
+- **The camera sent to a machine sees its front** (double click, machine panel): it follows the machine's rotation; it
+  always came from the same side of the workshop, so a turned machine was seen from behind.
 - **Baked ambient occlusion in the models**: GLB vertex colours (`COLOR_0`) are kept and shown; the Blender
   workflow bakes the occlusion into them (docs/wui-machine-fleet-3d/blender/bake_ao.py).
 - **Screen-space ambient occlusion** (`SceneController.setAmbientOcclusion`), kept at hand and off by default.

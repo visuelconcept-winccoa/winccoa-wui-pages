@@ -80,6 +80,9 @@ interface Glide {
   frame: number;
 }
 
+/** The fixed views: from above, the front, either side, and at an angle. */
+export type ViewPreset = 'top' | 'front' | 'left' | 'right' | 'iso';
+
 export class OrbitController {
   /** Fired when the user ROTATES the camera (left-drag, `orbitBy`, arrow keys) — not on
    * pan/zoom, and never in plan (2D) mode, where rotate inputs pan. */
@@ -185,6 +188,14 @@ export class OrbitController {
     };
   }
 
+  /** Where the camera is, or is gliding to. */
+  getGoal(): { pos: [number, number, number]; target: [number, number, number] } {
+    const { theta, phi, radius } = this.state;
+    const { x, y, z } = this.target;
+    const flat = radius * Math.sin(phi);
+    return { pos: [x + flat * Math.cos(theta), y + radius * Math.cos(phi), z + flat * Math.sin(theta)], target: [x, y, z] };
+  }
+
   /** Rotate the camera (azimuth / polar deltas in radians). */
   orbitBy(dTheta: number, dPhi: number): void {
     this.onUserMove?.();
@@ -216,7 +227,7 @@ export class OrbitController {
   }
 
   /** Snap to a preset orientation, keeping the current target/radius. */
-  setView(preset: 'top' | 'front' | 'side' | 'iso'): void {
+  setView(preset: ViewPreset): void {
     this.onUserMove?.();
     switch (preset) {
       case 'top': {
@@ -229,8 +240,13 @@ export class OrbitController {
         this.state.phi = MAX_PHI;
         break;
       }
-      case 'side': {
+      case 'right': {
         this.state.theta = 0;
+        this.state.phi = MAX_PHI;
+        break;
+      }
+      case 'left': {
+        this.state.theta = Math.PI;
         this.state.phi = MAX_PHI;
         break;
       }
