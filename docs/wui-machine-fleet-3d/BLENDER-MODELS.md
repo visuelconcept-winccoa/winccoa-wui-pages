@@ -21,7 +21,8 @@ this guide live in this folder only ([`blender/`](blender/)), not in `libs/`.
 | material named **`mf-accent`** | repaints it with the machine's colour (`MachineDef.color`); each machine gets its own copy of that material only | `model-instance.ts` |
 | empty named **`mf-led`** | adds the state light there: a small emissive cylinder (r 7.5 cm, h 24 cm, axis Y) in the colour of the machine's state (disconnected included) | `model-instance.ts` |
 | animation named **`mf-run`** (else the first one) | plays it in a loop while the machine is producing (`StateDef.running`), paused otherwise, at 30 frames a second; each machine starts at a random time; only the 100 nearest machines in view play it at a time, the others hold their pose | `model-instance.ts`, `scene-controller.ts` |
-| other materials, nodes, animations | shown as they are | |
+| any other animation | offered in the edit panel (Symbol tab, « Animations »), to be played in a state: in a loop, or once then holding its last pose; one gives way to the other in 0.4 s | `model-instance.ts`, `state-animations.ts` |
+| other materials, nodes | shown as they are | |
 
 Nothing is required: a GLB without these names shows as it is, still and unrecoloured.
 
@@ -75,9 +76,17 @@ How to stay in budget and still read well at 10–40 m:
   (`signal_tower()` in the example). Its local Z in Blender (Y once exported) is the light's axis.
   Do not model the light itself.
 - **`mf-run`** — the run cycle, **looping** (last key = first key). Name the action `mf-run`; when
-  several objects are animated, Blender exports one animation per object: `glbpack.py` merges them
-  into one clip named `mf-run`. Keep it short (2–8 s at 24 fps) and the keys few; use linear
+  several objects are animated, name their actions `mf-run.door`, `mf-run.ram`…: Blender exports one
+  animation per action, `glbpack.py` gathers those with the same name before the dot. Keep it short (2–8 s at 24 fps) and the keys few; use linear
   interpolation for constant motions (a belt, a turntable).
+- **other animations** — as many as the machine has things to show (`alarm`, `door-open`…), named the
+  same way, each with its own actions (`alarm.beacon`). They are given to the states in the edit panel, for every
+  machine with this model and this state mapping. Notes:
+  - an animation played **once** ends on the pose to keep (a hood open); it need not loop;
+  - give each animation keys only for what it moves: the parts it leaves alone go back to where the model has them;
+  - keep an action that is not the active one with a **fake user**, or push it to an NLA track: Blender exports
+    the actions it can tie to an object;
+  - states that last (stopped, not connected) are best left « Still »: an animation there makes the view draw all the time.
 - Material names are free otherwise; reusing the example's names (`mf-steel-dark`, `mf-metal`,
   `mf-base`, `mf-rubber`, `mf-glow`, `mf-screen`, `mf-safety`) keeps the ateliers consistent.
 
@@ -133,16 +142,18 @@ Then **compress** — positions and normals quantised (`KHR_mesh_quantization`) 
   print(pack(r"C:\models\presse-raw.glb", r"C:\models\presse.glb"))   # sizes: raw, gzip, json, bin
   ```
 
+  With actions named freely and a run cycle only: `pack(src, dst, clip_name="mf-run")` gathers everything into it.
+
   `glbpack` keeps positions, normals, vertex colours (`COLOR_0`, RGB on 8 bits: the baked occlusion), indices,
-  nodes, materials and animations (merged into one `mf-run` clip) — **no UVs, textures or skins**, and at most 65 535 vertices per
+  nodes, materials and animations (gathered by name) — **no UVs, textures or skins**, and at most 65 535 vertices per
   mesh primitive. Outside these limits, use gltfpack.
 
 Typical result for the examples: furnace 30 KB (12 KB gzip), press 23 KB (11 KB gzip), conveyor
 46 KB (12 KB gzip), from 55–100 KB raw.
 
 **Check before shipping**: drop the GLB on <https://gltf-viewer.donmccurdy.com/> (or three.js'
-editor): the model stands on the floor, faces +Z, the `mf-led` node and the `mf-run` animation are
-listed, the file size is in budget.
+editor): the model stands on the floor, faces +Z, the `mf-led` node, the `mf-run` animation and
+the others are listed, the file size is in budget.
 
 ## 5. Getting the model to the page (not in the npm package)
 
@@ -219,7 +230,7 @@ The demo atelier (`DEMO_ATELIER`, wui-fleet-core `demo-layout.ts`, and its copy
 
 | Model | Machine(s) | File |
 | --- | --- | --- |
-| `four-600`, `four-300` | furnaces 600 T and 300 T (guillotine door) | [`four-600.glb`](blender/models/demo/four-600.glb), [`four-300.glb`](blender/models/demo/four-300.glb) |
+| `four-600`, `four-300` | furnaces 600 T and 300 T (guillotine door; also `alarm` and `door-open`) | [`four-600.glb`](blender/models/demo/four-600.glb), [`four-300.glb`](blender/models/demo/four-300.glb) |
 | `robot` | welding robot (articulated arm) | [`robot.glb`](blender/models/demo/robot.glb) |
 | `positionneur` | welding positioner (welded frame turning) | [`positionneur.glb`](blender/models/demo/positionneur.glb) |
 | `tour-l` | CNC lathe, long (spindle turning, carriage) | [`tour-l.glb`](blender/models/demo/tour-l.glb) |
@@ -228,7 +239,7 @@ The demo atelier (`DEMO_ATELIER`, wui-fleet-core `demo-layout.ts`, and its copy
 | `brocheuse` | vertical broaching machine (ram stroke) | [`brocheuse.glb`](blender/models/demo/brocheuse.glb) |
 | `ressuage` | penetrant-test line (basket dipped in each tank) | [`ressuage.glb`](blender/models/demo/ressuage.glb) |
 
-26–35 KB each, one `mf-run` cycle of 8 s, sizes of the procedural models they replace (the layout
+26–38 KB each, one `mf-run` cycle of 8 s (the furnaces have two more animations, to try the states'), sizes of the procedural models they replace (the layout
 stays as it is). [`blender/demo_models.py`](blender/demo_models.py) builds them (scene `MF_Demo`) and
 exports them (`export_all`), with the helpers of `example_models.py` and `glbpack.py`; the robot is the
 one of the Blender comparison, kept as it is.

@@ -14,7 +14,8 @@
   4. compresse ces flux avec meshopt — EXT_meshopt_compression, que
      Machine Fleet décode déjà (MeshoptDecoder dans scene-controller.ts) ;
   5. allège le JSON (arrondis, doubleSided retiré, asset minimal).
-Les animations éventuelles sont recopiées telles quelles (flottants).
+Les animations éventuelles sont réunies par nom (group_animations), leurs clés recopiées telles
+quelles (flottants).
 """
 import ctypes
 import gzip
@@ -90,20 +91,28 @@ def _reorder(P, N, C, I):
     return P[order], N[order], C[order], remap[I]
 
 
-def pack(src, dst, pos_bits=14, clip_name='mf-run'):
+def group_animations(anims, clip_name=None):
+    """Blender exporte une animation par action : celles d'un même mouvement sont réunies en un clip.
+
+    Le clip porte le début du nom de l'action, jusqu'au premier point : `mf-run`, `mf-run.porte` et
+    `mf-run.001` forment `mf-run` ; `alarme.gyrophare` va dans `alarme`. Avec `clip_name`, tout est
+    réuni sous ce seul nom (un modèle qui n'a que son cycle, aux actions nommées librement).
+    """
+    clips = {}
+    for i, a in enumerate(anims):
+        name = clip_name or a.get('name', '').split('.')[0] or f'clip-{i}'
+        clip = clips.setdefault(name, {'name': name, 'channels': [], 'samplers': []})
+        off = len(clip['samplers'])
+        clip['samplers'].extend(a['samplers'])
+        for ch in a['channels']:
+            clip['channels'].append({**ch, 'sampler': ch['sampler'] + off})
+    return list(clips.values())
+
+
+def pack(src, dst, pos_bits=14, clip_name=None):
     j, b = _read_glb(src)
-    # Blender exporte une animation par objet : on les fusionne en un seul clip.
-    anims = j.get('animations', [])
-    if len(anims) > 1 or (anims and clip_name):
-        merged = {'name': clip_name or anims[0].get('name', 'clip'), 'channels': [], 'samplers': []}
-        for a in anims:
-            off = len(merged['samplers'])
-            merged['samplers'].extend(a['samplers'])
-            for ch in a['channels']:
-                ch = dict(ch)
-                ch['sampler'] += off
-                merged['channels'].append(ch)
-        j['animations'] = [merged]
+    if j.get('animations'):
+        j['animations'] = group_animations(j['animations'], clip_name)
     qmax = (1 << (pos_bits - 1)) - 1
     mul = 32767 // qmax
     Ps, Ns, Cs, Is, accs = [], [], [], [], []

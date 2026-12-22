@@ -52,6 +52,25 @@ def spin(obj, index, turns):
     linear(obj)
 
 
+def clip(obj, name, path, frames, index=None):
+    """Another animation of `obj`, in the clip `name`: its own action, stashed in an NLA track (what the exporter
+    takes besides the active action), the active action and the pose left as they were."""
+    ad = obj.animation_data_create()
+    action, slot = ad.action, ad.action_slot
+    pose = getattr(obj, path).copy()
+    ad.action = None
+    keys(obj, path, frames, index)
+    ad.action.name = f"{name}.{obj.name}"
+    track = ad.nla_tracks.new()
+    track.name = ad.action.name
+    track.strips.new(ad.action.name, int(ad.action.frame_range[0]), ad.action)
+    track.mute = True
+    ad.action = action
+    if action:
+        ad.action_slot = slot
+    setattr(obj, path, pose)
+
+
 def cabinet(s, M, x, y, rot90=False, h=2.0):
     """Control cabinet facing the front (−Y) with its screen and button; returns its LED position."""
     w, d = (1.2, 0.6) if not rot90 else (0.6, 1.2)
@@ -105,6 +124,17 @@ def build_four(M, name, w, d, h):
     p.cyl(0.46, 0.06, (0, -0.17, h * 0.12), M["dark"], axis="Y", seg=20, bevel=0.01)
     p.obj(c, door)
     keys(door, "location", [(1, z0), (24, z0), (48, z0 + dh), (120, z0 + dh), (144, z0), (N, z0)], index=2)
+    # the other animations, given to states in the edit panel: the door left open (played once), and an alarm —
+    # the beacon on the top beam turns, the door knocks at the floor
+    clip(door, "door-open", "location", [(1, z0), (48, z0 + dh)], index=2)
+    clip(door, "alarm", "location", [(1, z0), (6, z0 + dh * 0.06), (12, z0), (48, z0)], index=2)
+    beacon = empty("mf-beacon", c, (-w * 0.3, -d / 2 - 0.36, 0.4 + h * 1.72 + 0.21), root)
+    b = Part("mf-beacon-" + name)
+    b.cyl(0.34, 0.12, (0, 0, 0.06), M["dark"], seg=16, bevel=0)
+    b.cyl(0.26, 0.4, (0, 0, 0.32), M["safety"], seg=16, bevel=0)
+    b.box((0.5, 0.3, 0.34), (0.2, 0, 0.32), M["glow"], 0.02)
+    b.obj(c, beacon)
+    clip(beacon, "alarm", "rotation_euler", [(1 + k * 6, math.pi / 4 * k) for k in range(9)], index=2)
     return c
 
 
@@ -406,8 +436,8 @@ def build_all():
     return "\n".join(out)
 
 
-def export_all(out_dir):
-    """Export each model alone (its root at the origin, mf-accent in its colour), then glbpack it."""
+def export_all(out_dir, only=None):
+    """Export each model alone (its root at the origin, mf-accent in its colour), then glbpack it (`only`: these names)."""
     ns = {}
     exec(open(os.path.join(HERE, "glbpack.py"), encoding="utf-8").read(), ns)
     os.makedirs(out_dir, exist_ok=True)
@@ -415,7 +445,13 @@ def export_all(out_dir):
     bsdf = next(n for n in accent.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     out = []
     for name, _ in BUILDERS:
+        if only and name not in only:
+            continue
         col = bpy.data.collections["MF_" + name]
+        # the active actions are the run cycle
+        for o in col.objects:
+            if o.animation_data and o.animation_data.action:
+                o.animation_data.action.name = f"mf-run.{o.name}"
         root = next(o for o in col.objects if o.parent is None)
         led = next(o for o in col.objects if o.name.startswith("mf-led"))
         # one mf-led per file: the others step aside during this export
