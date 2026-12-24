@@ -660,6 +660,8 @@ export interface DisplayConfig {
    * not always (#56). Set per atelier, by the role `edit`; never a viewer's own choice.
    */
   bubblesOnHover?: boolean;
+  /** The atelier's zones, on the floor; absent = shown. */
+  zones?: boolean;
 }
 
 /** Bounds of a machine's bubble scale (#59), the size of the bubbles resized before {@link MachineDef.bubbleSize}. */
@@ -693,6 +695,9 @@ export interface StopCauseTargets {
 }
 
 /** Serialisable machine definition (config input). */
+/** Size of a symbol on the floor ({@link MachineDef.footprint}). */
+export type Footprint = 'standard' | [width: number, depth: number];
+
 export interface MachineDef {
   id: string;
   name: string;
@@ -819,6 +824,12 @@ export interface MachineDef {
    * bubble's bottom centre, kept at any zoom. Absent = laid out automatically above the machine.
    */
   bubbleOffset?: [number, number];
+  /**
+   * Size of the symbol on the floor: `'standard'`, its model's own size rounded up to whole metres, or the metres
+   * along the symbol's own X and Z (before its rotation). The model is scaled to fit in it, never stretched, and
+   * centred on `x` / `z`. Absent (an atelier laid out before): the model's size as it is.
+   */
+  footprint?: Footprint;
   /** Rotation about the scene's vertical axis, in degrees (multiple of 45). */
   rotationY?: number;
   /** Custom paint colour applied to the model's principal parts (`#RRGGBB`). */
@@ -1215,7 +1226,14 @@ export interface Atelier {
    * who has not chosen their own. At most one atelier; set by the role `edit`.
    */
   landing?: boolean;
-  /** Placement markers of this atelier (location pins), machines placed from them. */
+  /** Areas of the floor, named and coloured; they do not overlap (zones.ts). */
+  zones?: Zone[];
+  /** Step (m) of the layout grid; absent = 1. */
+  gridStep?: number;
+  /**
+   * Placement markers of an atelier laid out before the zones, machines placed from them. No longer placed: each one
+   * is made a zone, or removed, in the edit mode.
+   */
   markers?: PlacementMarker[];
   /**
    * Saved version of the atelier, one more at each save, with who saved it, when, and from which open view
@@ -1231,6 +1249,23 @@ export interface Atelier {
    * set, this atelier's own view; absent = front south, the module's view (opening-view.ts).
    */
   opening?: AtelierOpening;
+}
+
+/**
+ * A zone of an atelier: a named rectangle of the floor. A machine belongs to the zone its centre stands in, nothing
+ * is stored on the machine. Purely visual: it says nothing of the site's organisation.
+ */
+export interface Zone {
+  id: string;
+  name: string;
+  /** Floor marking (`#rrggbb`). */
+  color: string;
+  /** The corner of lowest x and z (m). */
+  x: number;
+  z: number;
+  /** Size along x and z (m). */
+  w: number;
+  d: number;
 }
 
 /**

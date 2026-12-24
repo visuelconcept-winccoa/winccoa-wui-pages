@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * A viewer's own display toggles of each atelier (roof, labels, alerts only:
+ * A viewer's own display toggles of each atelier (roof, labels, alerts only, zones:
  * {@link AtelierDisplayPrefs}), kept in their WinCC OA user settings (settings-cache.ts). They
  * override the atelier's own toggles outside edit mode, and never change what other users see.
  * Next to them, the viewer's last view of the atelier ({@link AtelierViewPrefs}): camera, 2D / 3D mode
@@ -24,9 +24,10 @@ export interface AtelierDisplayPrefs {
   roof?: boolean;
   labels?: boolean;
   alertOnly?: boolean;
+  zones?: boolean;
 }
 
-const DISPLAY_TOGGLES = ['roof', 'labels', 'alertOnly'] as const;
+const DISPLAY_TOGGLES = ['roof', 'labels', 'alertOnly', 'zones'] as const;
 
 /** A camera pose remembered for an atelier: position, target and 2D / 3D mode. */
 export interface AtelierCamera {

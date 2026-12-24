@@ -27,7 +27,7 @@ export interface UserAtelierViews {
 const isTriple = (x: unknown): x is [number, number, number] =>
   Array.isArray(x) && x.length === 3 && x.every((v) => typeof v === 'number' && Number.isFinite(v));
 
-const DISPLAY_KEYS = ['roof', 'labels', 'alertOnly', 'bubblesOnHover'] as const;
+const DISPLAY_KEYS = ['roof', 'labels', 'alertOnly', 'bubblesOnHover', 'zones'] as const;
 
 /** The display toggles saved with a view: the known ones, when they are on or off. */
 export function parseViewDisplay(x: unknown): Partial<DisplayConfig> {
@@ -90,7 +90,7 @@ export function saveDefaultPage(page: string | undefined): void {
 }
 
 /** The tabs of the atelier view's edit panel, in their order. */
-export const EDIT_PANEL_TABS = ['symbol', 'atelier', 'display', 'library', 'file'] as const;
+export const EDIT_PANEL_TABS = ['symbol', 'layout', 'zones', 'atelier', 'display', 'library', 'file'] as const;
 export type EditPanelTab = (typeof EDIT_PANEL_TABS)[number];
 
 /** Width of the edit panel (px): bounds and first value. */

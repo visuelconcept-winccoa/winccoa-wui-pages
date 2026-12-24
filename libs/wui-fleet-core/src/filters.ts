@@ -51,6 +51,8 @@ export type FleetFilter = Record<string, string[]>;
 /** A dimension of the filter bar and the values found for it. */
 export interface FilterDimension {
   key: string;
+  /** What the filter bar calls it; absent: its key. */
+  label?: string;
   values: string[];
 }
 

@@ -3,6 +3,16 @@
 
 # Changelog — @visuelconcept-winccoa/wui-fleet-core
 
+## 0.3.9 — unreleased
+
+- **`Atelier.zones`** (`Zone`) and `zones.ts`: named rectangles of the floor. A machine belongs to the zone its centre
+  stands in (`zoneOf`); `withZone` makes it a filter dimension of the atelier's view (Machine Fleet 0.12.0).
+- **`MachineDef.footprint`** (`Footprint`): the size of a symbol on the floor, standard (whole metres) or its own.
+  Absent, as in every atelier saved before: the model's size, unchanged.
+- **`Atelier.gridStep`**: the step of the layout grid.
+- **`DisplayConfig.zones`** and the viewer's own toggle: the zones shown or not.
+- `Atelier.markers` is still read, for the ateliers laid out from placement markers; Machine Fleet places none any more.
+
 ## 0.3.8 — unreleased
 
 - **`BuildingConfig.sky`** (`SkyConfig`, `SkyPreset`): the sky around the building, chosen per atelier; absent, the
