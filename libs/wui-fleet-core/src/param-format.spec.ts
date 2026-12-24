@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * A parameter's value shown with its own decimals, the same in the bubble, the card and the dashboard.
+ * A parameter's value shown with its own decimals, the same in the popup, the card and the dashboard.
  */
 import { describe, expect, it } from 'vitest';
 import { formatParamValue } from './types.js';

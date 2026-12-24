@@ -21,6 +21,7 @@ export const MACHINE_LIVE_FIELDS: ReadonlySet<string> = new Set([
   'operation',
   'alarmCode',
   'tiltAngle',
+  'clipValues',
   // Server-computed KPI values pushed live (not config).
   'kpiCalcValues',
   'kpiCalcColors',

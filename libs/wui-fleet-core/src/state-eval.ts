@@ -285,7 +285,7 @@ export function resolveBinding(binding: string | undefined, refs: Readonly<Recor
 }
 
 /** The bindings of a symbol a reference may be used in (#376). */
-type RefBound = Partial<Pick<MachineDef, 'stateDp' | 'inputDps' | 'stopCauseDp' | 'stopCauseDps' | 'workOrderDp' | 'operationDp' | 'alarmCodeDp' | 'commDp' | 'tiltDp' | 'kpis' | 'refDps'>>;
+type RefBound = Partial<Pick<MachineDef, 'stateDp' | 'inputDps' | 'stopCauseDp' | 'stopCauseDps' | 'workOrderDp' | 'operationDp' | 'alarmCodeDp' | 'commDp' | 'tiltDp' | 'clipDps' | 'kpis' | 'refDps'>>;
 
 /**
  * A copy of the symbol whose bindings are those its references name now (`read`: a reference's value, from the
@@ -312,6 +312,14 @@ export function resolveMachine<T extends RefBound>(m: T, read: (dpe: string) => 
     out.inputDps = inputs;
   }
   if (m.stopCauseDps) out.stopCauseDps = m.stopCauseDps.map(r).filter((v): v is string => v !== undefined);
+  if (m.clipDps) {
+    const clips: Record<string, string> = {};
+    for (const [clip, dp] of Object.entries(m.clipDps)) {
+      const v = r(dp);
+      if (v !== undefined) clips[clip] = v;
+    }
+    out.clipDps = clips;
+  }
   if (m.kpis) out.kpis = m.kpis.map((k) => (usesRef(k.dp) ? { ...k, dp: r(k.dp) ?? '' } : k));
   return out;
 }

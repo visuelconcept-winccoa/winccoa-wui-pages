@@ -325,6 +325,31 @@ export class FleetStore {
     }
   }
 
+  /**
+   * Replace the file of a resource, keeping its reference: every symbol showing it shows the new file, the boxes and
+   * animations set for it in the ateliers stay. False when it could not be written.
+   */
+  async replaceResource(kind: GraphicKind, ref: string, dataUrl: string): Promise<boolean> {
+    if (!ref.startsWith(REF_SCHEME)) return false;
+    await this.ensureResourceType(kind);
+    if (!this.resourceReady.get(kind)) return false;
+    const dpName = ref.slice(REF_SCHEME.length);
+    try {
+      await this.send(DP_SET_URL, jsonPost({ dpeName: `${dpName}.data`, value: dataUrl }));
+      // Never log the base64 blob: the resource and its new size only.
+      this.trace({
+        action: 'UPDATE',
+        item: dpName,
+        itemType: 'GraphicResource',
+        oldval: JSON.stringify({ kind, ref }),
+        newval: JSON.stringify({ kind, ref, file: 'replaced', bytes: dataUrl.length })
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async deleteResource(kind: GraphicKind, ref: string): Promise<void> {
     const dpName = ref.startsWith(REF_SCHEME) ? ref.slice(REF_SCHEME.length) : ref;
     const bare = dpName.includes(':') ? dpName.slice(dpName.indexOf(':') + 1) : dpName;

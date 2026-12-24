@@ -42,8 +42,10 @@ describe("a user's own views", () => {
   });
 
   it('keep their display toggles, and only those', () => {
-    const display = { roof: false, labels: true, alertOnly: false, bubblesOnHover: true };
-    settingsCache.set(USER_VIEWS_SETTING, { ateliers: { a1: { viewpoints: [{ ...vp('v1'), display: { ...display, other: true } }] } } });
+    const display = { roof: false, zones: true };
+    // The toggles of the machines' bubbles, saved before they were gone, are dropped.
+    const gone = { labels: true, alertOnly: false, bubblesOnHover: true };
+    settingsCache.set(USER_VIEWS_SETTING, { ateliers: { a1: { viewpoints: [{ ...vp('v1'), display: { ...display, ...gone, other: true } }] } } });
     expect(loadUserViews('a1').viewpoints).toEqual([{ ...vp('v1'), display }]);
     expect(parseViewDisplay({ labels: 'yes', roof: true })).toEqual({ roof: true });
     expect(parseViewDisplay(null)).toEqual({});

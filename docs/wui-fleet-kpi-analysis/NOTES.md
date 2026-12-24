@@ -15,7 +15,7 @@ The page shares the algorithmic **single source of truth** with the stop-analysi
 
 - **`MachineFleet3D_Closures`** — a single JSON DP holding the non-working days/periods (operating time). Shape: `ClosureConfig { ateliers: {atelierId: Range[]}, machines: {machineId: Range[]} }`, `Range {start, end}` as local datetime `yyyy-MM-ddTHH:mm`. The effective set for a machine = its workshop's ranges ∪ machine ranges (the workshop level applies to all its machines). The `FleetStore` handles it as an opaque blob (`unknown`); the page owns the shape via `closures.ts` (`normaliseClosures`). Edited in `mf-kpi-closures-dialog`.
 - **`MachineFleet3D_Kpi`** — DP type created by the `kpiCalc` manager (`dpTypeCreate` at startup). Elements: `value` (Float, NGA-archived) + Strings `kpiType, machineId, machineName, window, unit, updatedAt`. One instance per configured KPI, named `MachineFleet3D_Kpi_<sanitize(machineId)>_<sanitize(kpiId)>` (sanitize = `[^A-Za-z0-9_] → _`).
-- **KPI config model** (on the `MachineDef.kpiCalcs?: MachineKpi[]` side): `KpiType = 'TRS'|'MTBF'|'MTTR'`; `MachineKpi {id, type, window, refreshMin, label?, showInBubble?, thresholdId?, archive?, archiveGroup?}`. Per-KPI archiving: `archive` toggle (default true) + NGA group `archiveGroup`. No KPI configured by default → the manager stays idle and the bubble shows nothing until a user adds a KPI in the machine dialog.
+- **KPI config model** (on the `MachineDef.kpiCalcs?: MachineKpi[]` side): `KpiType = 'TRS'|'MTBF'|'MTTR'`; `MachineKpi {id, type, window, refreshMin, label?, showInPopup?, thresholdId?, archive?, archiveGroup?}`. Per-KPI archiving: `archive` toggle (default true) + NGA group `archiveGroup`. No KPI configured by default → the manager stays idle and the machine popup shows nothing until a user adds a KPI in the machine dialog.
 
 ## Algorithms / key formulas
 
@@ -47,12 +47,12 @@ Manager `manager/kpiCalc` (`kpiCalc/index.js`, plain JS, winccoa-manager; pmon `
 
 **Archive groups = ACTIVE only**: `FleetStore.listArchiveGroups()` returns only the `_NGA_Group` DPs whose `.active === true`. Used by the Archiving tab and by the per-KPI archive group selector.
 
-**3D bubble wiring**: the page subscribes to each KPI's `…_<kpiId>.value` DP (kind `DpTarget` `'kpiCalc'`); `applyDpValue` stores into `machine.kpiCalcValues` and pushes via `updateMachineLive`. `label-manager.kpiCalcLines()` renders the `showInBubble` KPIs. The view-side `KPI_CALC_PREFIX` / `sanitizeKpiId` **must exactly mirror** the manager's DP naming.
+**3D view wiring**: the page subscribes to each KPI's `…_<kpiId>.value` DP (kind `DpTarget` `'kpiCalc'`); `applyDpValue` stores into `machine.kpiCalcValues` and pushes via `updateMachineLive`. The machine popup shows the KPIs ticked in its "Affichage" tab (the bubbles that showed them are gone, Machine Fleet 0.12.0). The view-side `KPI_CALC_PREFIX` / `sanitizeKpiId` **must exactly mirror** the manager's DP naming.
 
 ## Pitfalls / things to know
 
 - **Runtime prerequisite**: requires the NGA history `.state` (stops) and `.cause` (planned/unplanned split). On this project `.cause` is currently NOT archived → the whole stop counts as unplanned and planned = 0.
-- **Unified "Display" tab** (machine dialog): single source of truth `MachineDef.display?: DisplayEntry[]` (`{ref, inBubble, inPopup}`, order = index). `ref` = `state | stopCause | workOrder | operation | param:<key> | kpi:<id>`. `resolveDisplaySlots(m)` builds the ordered catalog; items absent from `display` are appended at the end (new params/KPIs appear automatically). The old per-tab visibility toggles have been REMOVED.
+- **Unified "Display" tab** (machine dialog): single source of truth `MachineDef.display?: DisplayEntry[]` (`{ref, inPopup}`, order = index). `ref` = `state | stopCause | workOrder | operation | param:<key> | kpi:<id>`. `resolveDisplaySlots(m)` builds the ordered catalog; items absent from `display` are appended at the end (new params/KPIs appear automatically). The old per-tab visibility toggles have been REMOVED.
 - **Opaque closures on the store side**: the `FleetStore` keeps `MachineFleet3D_Closures` as an `unknown` blob to avoid a back-dependency on the page; any shape change happens in `closures.ts`, not in the store.
 - **Machines with no data**: show "—" (`hasData=false`), never 100%.
 

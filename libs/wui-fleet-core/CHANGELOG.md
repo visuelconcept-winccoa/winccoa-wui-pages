@@ -10,8 +10,29 @@
 - **`MachineDef.footprint`** (`Footprint`): the size of a symbol on the floor, standard (whole metres) or its own.
   Absent, as in every atelier saved before: the model's size, unchanged.
 - **`Atelier.gridStep`**: the step of the layout grid.
+- **`FleetStore.replaceResource`**: a graphics resource's file replaced, its reference kept (audited as an UPDATE, never the file).
+- **`Atelier.modelBoxes`** (`ModelBox`, `ModelBoxes`): the box of a GLB model that is clicked and laid out, by model
+  reference; absent, the model's `mf-footprint`, else the whole model (Machine Fleet 0.12.0).
 - **`DisplayConfig.zones`** and the viewer's own toggle: the zones shown or not.
-- `Atelier.markers` is still read, for the ateliers laid out from placement markers; Machine Fleet places none any more.
+- **`Atelier.valueAnimations`** (`ValueAnimation`, `ValueAnimations`), **`MachineDef.clipDps`** and the live
+  `clipValues` (left out of the saved document): animations of a GLB model that follow a value; `resolveMachine` resolves
+  the references in `clipDps` (Machine Fleet 0.12.0).
+- **`DisplayConfig.floorMarks`** (`FloorMarks`: `off`, `faults`, `stops`; absent = `DEFAULT_FLOOR_MARKS`, `faults`): the machines
+  marked on the floor, set per atelier (Machine Fleet 0.12.0).
+- **Breaking — placement markers removed**: `PlacementMarker`, `Atelier.markers`, `MachineDef.markerId`, `placeFromMarker`,
+  `followMarkers`, `nextMarkerNumber`. What an atelier saved of them stays in its document, ignored.
+- **`StateMapping.normalState`**, `isNormalState`: the state a machine is expected in (absent: a producing one).
+- **`machineMapping`, `machineStateLook`** (`MachineStateLook`): a machine's state read with its own mapping — colour, label,
+  normal or not.
+- **`FloorMarks`** is `'off' | 'faults' | 'abnormal'`, default `abnormal` (`stops`, never released, is gone).
+- **`MachineDef.showName`**: a tag over the machine shows its name; absent, none (Machine Fleet 0.12.0).
+- **`AtelierViewPrefs.folded`**: the zones a viewer folded in the machine list of an atelier (Machine Fleet 0.12.0).
+- **Breaking — the bubbles of the machines are gone** (Machine Fleet 0.12.0): removed `DisplayConfig.labels`, `alertOnly` and
+  `bubblesOnHover`, `MachineDef.bubbleOffset`, `bubbleSize` and `bubbleScale`, `DisplayEntry.inBubble` and
+  `DisplaySlot.inBubble`, `Kpi.showInBubble` and `MachineKpi.showInBubble`, the `BUBBLE_*` bounds, and the viewer's own
+  bubbles of `bubble-prefs.ts` (`PersonalBubble`, `loadPersonalBubbles`, `savePersonalBubble`). `AtelierDisplayPrefs` and
+  `parseViewDisplay` keep `roof` and `zones`. What was saved stays in the stored documents, ignored; the viewer's settings drop
+  it at their next write. `DEFAULT_DISPLAY` is `{ roof: true }`.
 
 ## 0.3.8 — unreleased
 

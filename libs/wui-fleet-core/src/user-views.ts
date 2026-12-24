@@ -27,7 +27,7 @@ export interface UserAtelierViews {
 const isTriple = (x: unknown): x is [number, number, number] =>
   Array.isArray(x) && x.length === 3 && x.every((v) => typeof v === 'number' && Number.isFinite(v));
 
-const DISPLAY_KEYS = ['roof', 'labels', 'alertOnly', 'bubblesOnHover', 'zones'] as const;
+const DISPLAY_KEYS = ['roof', 'zones'] as const;
 
 /** The display toggles saved with a view: the known ones, when they are on or off. */
 export function parseViewDisplay(x: unknown): Partial<DisplayConfig> {
