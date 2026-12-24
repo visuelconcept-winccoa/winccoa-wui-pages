@@ -2,32 +2,35 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * A viewer's display toggles and last view, remembered per atelier in the user's settings; the per-user
- * bubble choices of an earlier version are ignored.
+ * A viewer's display toggles and last view, remembered per atelier in the user's settings; what an earlier version
+ * kept for the machines' bubbles is ignored, and dropped on the next write.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { ATELIER_PREFS_SETTING, loadDisplayPrefs, loadPersonalBubbles, loadViewPrefs, saveDisplayPrefs, savePersonalBubble, saveViewPrefs } from './bubble-prefs.js';
+import { ATELIER_PREFS_SETTING, loadDisplayPrefs, loadViewPrefs, saveDisplayPrefs, saveViewPrefs } from './bubble-prefs.js';
 import { settingObject, settingsCache } from './settings-cache.js';
 
 describe('remembered display toggles', () => {
   afterEach(() => settingsCache.connect(null));
 
   it('are kept per atelier', () => {
-    saveDisplayPrefs('a1', { labels: false });
+    saveDisplayPrefs('a1', { zones: false });
     saveDisplayPrefs('a2', { roof: true });
-    expect(loadDisplayPrefs('a1')).toEqual({ labels: false });
+    expect(loadDisplayPrefs('a1')).toEqual({ zones: false });
     expect(loadDisplayPrefs('a2')).toEqual({ roof: true });
     expect(loadDisplayPrefs('a3')).toEqual({});
   });
 
   it('are empty before loading or with garbage', () => {
     expect(loadDisplayPrefs('a1')).toEqual({});
-    settingsCache.set(ATELIER_PREFS_SETTING, { a1: { display: { roof: 'no', alertOnly: true } } });
-    expect(loadDisplayPrefs('a1')).toEqual({ alertOnly: true });
+    settingsCache.set(ATELIER_PREFS_SETTING, { a1: { display: { roof: 'no', zones: true } } });
+    expect(loadDisplayPrefs('a1')).toEqual({ zones: true });
   });
 
-  it("drop an earlier version's bubble choices on the next write", () => {
-    settingsCache.set(ATELIER_PREFS_SETTING, { a1: { lines: { state: false }, hidden: ['M1'], display: { roof: false } } });
+  it("drop an earlier version's bubble choices, own bubbles and bubble toggles", () => {
+    settingsCache.set(ATELIER_PREFS_SETTING, {
+      a1: { lines: { state: false }, hidden: ['M1'], bubbles: { M1: { offset: [1, 2] } }, display: { roof: false, labels: false, alertOnly: true } }
+    });
+    expect(loadDisplayPrefs('a1')).toEqual({ roof: false });
     saveDisplayPrefs('a1', { roof: true });
     expect(settingObject(ATELIER_PREFS_SETTING)['a1']).toEqual({ display: { roof: true } });
   });
@@ -47,11 +50,19 @@ describe('remembered last view', () => {
     expect(loadViewPrefs('a3')).toEqual({});
   });
 
+  it('keeps the zones folded in the machine list, ids only', () => {
+    saveViewPrefs('a1', { panel: true });
+    saveViewPrefs('a1', { folded: ['z1', '@none'] });
+    expect(loadViewPrefs('a1')).toEqual({ panel: true, folded: ['z1', '@none'] });
+    saveViewPrefs('a1', { folded: ['z2', 3 as unknown as string] });
+    expect(loadViewPrefs('a1').folded).toEqual(['z2']);
+  });
+
   it('and the display toggles do not erase each other', () => {
     saveDisplayPrefs('a1', { roof: false });
     saveViewPrefs('a1', { camera: { ...camera, mode: '2d' } });
-    saveDisplayPrefs('a1', { labels: true });
-    expect(loadDisplayPrefs('a1')).toEqual({ labels: true });
+    saveDisplayPrefs('a1', { zones: true });
+    expect(loadDisplayPrefs('a1')).toEqual({ zones: true });
     expect(loadViewPrefs('a1').camera?.mode).toBe('2d');
   });
 
@@ -63,37 +74,3 @@ describe('remembered last view', () => {
   });
 });
 
-describe("a viewer's own bubbles (winccoa-fra-msp-stma#400)", () => {
-  afterEach(() => settingsCache.connect(null));
-
-  it("are kept per atelier and machine, to the pixel, a part set or taken back to the atelier's", () => {
-    savePersonalBubble('a1', 'M1', { offset: [12.4, -40.6] });
-    savePersonalBubble('a1', 'M1', { size: [300, 160] });
-    savePersonalBubble('a1', 'M2', { size: [200, 120] });
-    savePersonalBubble('a2', 'M1', { offset: [1, 2] });
-    expect(loadPersonalBubbles('a1')).toEqual({ M1: { offset: [12, -41], size: [300, 160] }, M2: { size: [200, 120] } });
-    expect(loadPersonalBubbles('a2')).toEqual({ M1: { offset: [1, 2] } });
-    savePersonalBubble('a1', 'M1', { offset: null });
-    expect(loadPersonalBubbles('a1').M1).toEqual({ size: [300, 160] });
-    savePersonalBubble('a1', 'M2', { size: null });
-    expect(loadPersonalBubbles('a1')).toEqual({ M1: { size: [300, 160] } });
-    expect(loadPersonalBubbles('a3')).toEqual({});
-  });
-
-  it('do not erase the display toggles nor the last view, nor are erased by them', () => {
-    saveDisplayPrefs('a1', { roof: false });
-    saveViewPrefs('a1', { panel: true });
-    savePersonalBubble('a1', 'M1', { offset: [5, 5] });
-    saveDisplayPrefs('a1', { labels: true });
-    saveViewPrefs('a1', { panel: false });
-    expect(loadPersonalBubbles('a1')).toEqual({ M1: { offset: [5, 5] } });
-    expect(loadDisplayPrefs('a1')).toEqual({ labels: true });
-    expect(loadViewPrefs('a1')).toEqual({ panel: false });
-    expect((settingObject(ATELIER_PREFS_SETTING) as Record<string, Record<string, unknown>>)['a1']['bubbles']).toEqual({ M1: { offset: [5, 5] } });
-  });
-
-  it('ignore a malformed entry', () => {
-    settingsCache.set(ATELIER_PREFS_SETTING, { a1: { bubbles: { M1: { offset: [1] }, M2: 'x', M3: { size: [10, 'a'] }, M4: { size: [100, 80] } } } });
-    expect(loadPersonalBubbles('a1')).toEqual({ M4: { size: [100, 80] } });
-  });
-});

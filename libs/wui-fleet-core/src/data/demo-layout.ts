@@ -33,7 +33,7 @@ function usinageKpis(programme: string, outil: string, broche: number, avance: n
   return [
     { key: 'programme', label: '# Programme', value: programme },
     { key: 'outil', label: '# Outil', value: outil },
-    { key: 'vitesseBroche', label: 'Vitesse broche', value: broche, unit: 'tr/min', showInBubble: true },
+    { key: 'vitesseBroche', label: 'Vitesse broche', value: broche, unit: 'tr/min' },
     { key: 'vitesseAvance', label: "Vitesse d'avance", value: avance, unit: 'mm/min' }
   ];
 }
@@ -41,7 +41,7 @@ function usinageKpis(programme: string, outil: string, broche: number, avance: n
 /** Welding (soudage) parameter set with demo values. */
 function soudageKpis(tension: number, intensite: number, vitesse: number): Kpi[] {
   return [
-    { key: 'tension', label: 'Tension', value: tension, unit: 'V', showInBubble: true },
+    { key: 'tension', label: 'Tension', value: tension, unit: 'V' },
     { key: 'intensite', label: 'Intensité', value: intensite, unit: 'A' },
     { key: 'vitesseSoudage', label: 'Vitesse de soudage', value: vitesse, unit: 'cm/min' }
   ];
@@ -59,7 +59,7 @@ export const DEMO_MACHINES: MachineDef[] = [
     state: 'ok',
     loc: 'C2',
     kpis: [
-      { key: 'temp', label: 'Température', value: 852, unit: '°C', showInBubble: true },
+      { key: 'temp', label: 'Température', value: 852, unit: '°C' },
       { key: 'cycle', label: 'Cycle', value: 14, unit: 'min', cardOrder: 1 }
     ]
   },
@@ -73,7 +73,7 @@ export const DEMO_MACHINES: MachineDef[] = [
     z: -28,
     state: 'warn',
     loc: 'A2',
-    kpis: [{ key: 'temp', label: 'Température', value: 610, unit: '°C', showInBubble: true }]
+    kpis: [{ key: 'temp', label: 'Température', value: 610, unit: '°C' }]
   },
   {
     id: 'robot-mag-1',
@@ -153,7 +153,7 @@ export const DEMO_MACHINES: MachineDef[] = [
     z: -48,
     state: 'ok',
     loc: 'A9',
-    kpis: [{ key: 'parts', label: 'Pièces', value: 56, unit: '', showInBubble: true }]
+    kpis: [{ key: 'parts', label: 'Pièces', value: 56, unit: '' }]
   }
 ];
 

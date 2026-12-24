@@ -78,7 +78,7 @@ export function siteGroupOf(def: MachineDef, groups: Readonly<Record<string, str
 /**
  * Site machines chosen in « Add a symbol › From the site » (#381): those not in the atelier are added, those already
  * there (same id: the site's machine) are updated in place like a workcenter's re-export — their bindings from the
- * site, position, bubble and atelier settings kept — instead of a second copy under another id, without its history.
+ * site, position and atelier settings kept — instead of a second copy under another id, without its history.
  */
 export function sitePlan(defs: readonly MachineDef[], existing: readonly MachineDef[]): { add: MachineDef[]; replace: MachineDef[] } {
   const here = new Set(existing.map((m) => m.id));

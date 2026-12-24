@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The fleet pages' own choices of the logged-in user (filters, bubbles, display toggles,
+ * The fleet pages' own choices of the logged-in user (filters, display toggles,
  * analysis selections), read synchronously by the pages from this cache, which loads them
  * from the user's WinCC OA settings (user-settings.ts, backend/fleetSettings.ts of
  * machine-fleet-3d) and sends every change back.

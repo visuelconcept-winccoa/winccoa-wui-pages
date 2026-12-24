@@ -8,7 +8,7 @@ import { capShown } from './display-cap.js';
 
 /**
  * The machine's display items in order ({@link resolveDisplaySlots}), at most MAX_SHOWN shown
- * in the bubble and in the popup each (display-cap.ts).
+ * in the popup (display-cap.ts).
  */
 export function shownSlots(m: MachineDef): DisplaySlot[] {
   return capShown(resolveDisplaySlots(m));

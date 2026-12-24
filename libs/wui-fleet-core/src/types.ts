@@ -145,8 +145,6 @@ export interface MachineKpi {
   refreshMin: number;
   /** Optional display name (defaults to the type label). */
   label?: string;
-  /** Show this KPI in the 3D bubble. */
-  showInBubble?: boolean;
   /** Show this KPI in the detail popup (machine click). Default true. */
   showInPopup?: boolean;
   /** Id of the {@link TrsThresholds} config used to colour the value (TRS). */
@@ -283,6 +281,47 @@ export function stateLabel(mapping: StateMapping | undefined, key: string): stri
   return stateDef(mapping, key)?.label ?? (key === NO_DATA_STATE ? DISCONNECTED_LABEL : undefined) ?? STATE_LABELS[key as BuiltinState] ?? key;
 }
 
+/** The mapping a machine's state is read with: its own (`stateMappingId`), else the atelier's first, else the built-in one. */
+export function machineMapping(mappings: readonly StateMapping[], m: Pick<MachineDef, 'stateMappingId'>): StateMapping {
+  return mappings.find((mp) => mp.id === m.stateMappingId) ?? mappings[0] ?? DEFAULT_STATE_MAPPINGS[0];
+}
+
+/** Whether a state is its mapping's normal one (`StateMapping.normalState`), else — none set — a producing one. */
+export function isNormalState(s: StateDef, normal: MachineState | undefined): boolean {
+  return normal ? s.key === normal : Boolean(s.running);
+}
+
+/** What a machine shows of its state, read with its own mapping (machineStateLook). */
+export interface MachineStateLook {
+  /** The state, as its mapping declares it; absent when not connected, or for a state the mapping does not know. */
+  def?: StateDef;
+  color: string;
+  label: string;
+  /** In its mapping's normal state ({@link isNormalState}). */
+  normal: boolean;
+  offline: boolean;
+}
+
+/**
+ * A machine's state as its own mapping shows it: colour, label, and whether it is the normal one. Every machine of an
+ * atelier is read with its mapping — two mappings may give one state key other colours (Machine Fleet 0.12.0).
+ */
+export function machineStateLook(
+  mappings: readonly StateMapping[],
+  m: Pick<MachineDef, 'stateMappingId' | 'state' | 'connected' | 'commDp'>
+): MachineStateLook {
+  const mapping = machineMapping(mappings, m);
+  if (isDisconnected(m)) return { color: stateColor(mapping, 'disconnected'), label: DISCONNECTED_LABEL, normal: false, offline: true };
+  const def = stateDef(mapping, m.state);
+  return {
+    def,
+    color: def?.color ?? stateColor(mapping, m.state),
+    label: stateLabel(mapping, m.state),
+    normal: def ? isNormalState(def, mapping.normalState) : false,
+    offline: false
+  };
+}
+
 /** True when the machine counts as producing in that state ('ok' unless the mapping says otherwise). */
 export function isRunningState(mapping: StateMapping | undefined, key: string): boolean {
   // A mapping with its own states: producing is only what it marks so ('ok' means nothing there).
@@ -350,8 +389,6 @@ export interface Kpi {
   dp?: string;
   value?: number | string;
   unit?: string;
-  /** At most one per machine = true → highlighted in the floating bubble. */
-  showInBubble?: boolean;
   /** Shown in the detail card (default true). */
   showInCard?: boolean;
   /** Order within the detail card (ascending). */
@@ -408,7 +445,7 @@ export const MAX_PARAM_DECIMALS = 6;
 
 /**
  * Format a parameter's numeric value with its configured decimals — the single
- * rule shared by the 3D bubble, the machine popup and the machine dashboard.
+ * rule shared by the machine popup and the machine dashboard.
  * Without a configured count, integers stay as-is and the rest gets
  * {@link DEFAULT_PARAM_DECIMALS}. Non-numeric values are printed verbatim.
  */
@@ -548,7 +585,62 @@ export interface StateMapping {
   inputs?: MappingInput[];
   /** States of a rule whose state is {@link CAUSE_STATE}: by the class of the cause in progress. */
   causeStates?: { planned: MachineState; unplanned: MachineState };
+  /**
+   * The state a machine is expected in ({@link isNormalState}): out of it, the machine is marked on the floor. Absent:
+   * every producing state is normal.
+   */
+  normalState?: MachineState;
 }
+
+/** What a GLB model plays in a state: one of its animations, in a loop or once (it then holds its last pose). */
+export interface StateAnimation {
+  /** Name of the animation in the GLB; empty: the model holds the pose it has. */
+  clip: string;
+  once?: boolean;
+}
+
+/**
+ * Animations of an atelier's GLB models: by model reference (`glbUrl` / `familyGlbUrl`), then state mapping id, then
+ * state key ('disconnected' included). One setting for every machine that shows the model with that mapping; a state
+ * without one plays the run animation while producing, paused otherwise.
+ */
+export type ModelAnimations = Record<string, Record<string, Record<string, StateAnimation>>>;
+
+/**
+ * An animation of a GLB model that follows a value instead of a state (position mode): the value `min` shows its first
+ * frame, `max` its last, a value between them the frame between, a value out of them the nearest end. `min` above
+ * `max` plays it the other way. The value comes from each machine's own datapoint ({@link MachineDef.clipDps}).
+ */
+export interface ValueAnimation {
+  min: number;
+  max: number;
+}
+
+/**
+ * The animations of an atelier's GLB models that follow a value: by model reference (`glbUrl` / `familyGlbUrl`), then
+ * animation name. One setting for every machine showing the model; such an animation is no longer played by a state.
+ */
+export type ValueAnimations = Record<string, Record<string, ValueAnimation>>;
+
+/**
+ * The box of a GLB model that counts — clicked, and laid out on the floor — instead of all the model shows (a door
+ * that opens, a pipe, a ladder). In metres, in the model as built: millimetres made metres, centred on the floor, its
+ * front +Z, before a symbol scales or turns it.
+ */
+export interface ModelBox {
+  /** Width (X), depth (Z) and height (Y). */
+  w: number;
+  d: number;
+  h: number;
+  /** Middle of the box from the model's middle, on the floor; absent: 0. */
+  x?: number;
+  z?: number;
+  /** Bottom of the box above the floor; absent: 0. */
+  y?: number;
+}
+
+/** The boxes of an atelier's GLB models, by model reference (`glbUrl` / `familyGlbUrl`); a model without one keeps its own. */
+export type ModelBoxes = Record<string, ModelBox>;
 
 export const DEFAULT_STATE_MAPPINGS: StateMapping[] = [
   {
@@ -588,6 +680,17 @@ export const NAV_CORNER_LABELS: Record<NavCorner, string> = {
 
 export const DEFAULT_NAV_CORNER: NavCorner = 'bottom-right';
 
+/** The sky behind the 3D view: the iX theme's colours, a ready-made sky, or two colours of the user's. */
+export type SkyPreset = 'theme' | 'day' | 'overcast' | 'sunset' | 'night' | 'custom';
+
+export interface SkyConfig {
+  preset: SkyPreset;
+  /** Colour at the top (`#rrggbb`), for the preset `custom`. */
+  zenith?: string;
+  /** Colour at the bottom, the fog's too (`#rrggbb`), for the preset `custom`. */
+  horizon?: string;
+}
+
 /** Building configuration (formalised `B` from the prototype). */
 export interface BuildingConfig {
   length: number;
@@ -606,6 +709,8 @@ export interface BuildingConfig {
   showWalls?: boolean;
   /** Columns' colour (`#rrggbb`); absent = steel grey {@link DEFAULT_COLUMN_COLOR}. */
   columnColor?: string;
+  /** The sky around the building; absent = the iX theme's colours. */
+  sky?: SkyConfig;
 }
 
 /** Default colour of the building's columns (steel grey). */
@@ -618,7 +723,7 @@ export const DEFAULT_BUILDING: BuildingConfig = {
   bays: 4,
   roofType: 'shed',
   colStep: 20,
-  // Light by default: the dark industrial concrete made machines and bubbles hard to read.
+  // Light by default: the dark industrial concrete made the machines hard to read.
   floorType: 'concrete-white',
   navCorner: 'bottom-right'
 };
@@ -626,29 +731,28 @@ export const DEFAULT_BUILDING: BuildingConfig = {
 /** Scene display toggles. */
 export interface DisplayConfig {
   roof: boolean;
-  labels: boolean;
-  alertOnly: boolean;
-  /**
-   * A machine's bubble shows only while the pointer is over the machine (or its dot or bubble),
-   * not always (#56). Set per atelier, by the role `edit`; never a viewer's own choice.
-   */
-  bubblesOnHover?: boolean;
+  /** The atelier's zones, on the floor; absent = shown. */
+  zones?: boolean;
+  /** The machines marked on the floor in their state's colour; absent = {@link DEFAULT_FLOOR_MARKS}. */
+  floorMarks?: FloorMarks;
+  /** A curtain of light rising from each mark on the floor; absent = shown. */
+  floorCurtain?: boolean;
 }
 
-/** Bounds of a machine's bubble scale (#59), the size of the bubbles resized before {@link MachineDef.bubbleSize}. */
-export const BUBBLE_SCALE_MIN = 0.6;
-export const BUBBLE_SCALE_MAX = 2.5;
+/**
+ * Which machines are marked on the floor: none, those in a fault ({@link isFaultState}), or every one out of its
+ * mapping's normal state ({@link isNormalState}).
+ */
+export type FloorMarks = 'off' | 'faults' | 'abnormal';
 
-/** Bounds (px) of a bubble sized by hand ({@link MachineDef.bubbleSize}). */
-export const BUBBLE_WIDTH_MIN = 120;
-export const BUBBLE_WIDTH_MAX = 560;
-export const BUBBLE_HEIGHT_MIN = 36;
-export const BUBBLE_HEIGHT_MAX = 420;
+export const DEFAULT_FLOOR_MARKS: FloorMarks = 'abnormal';
 
+/**
+ * The display of a new atelier. The toggles of the machines' bubbles (`labels`, `alertOnly`, `bubblesOnHover`), gone
+ * with them, are left in the ateliers saved before and ignored.
+ */
 export const DEFAULT_DISPLAY: DisplayConfig = {
-  roof: true,
-  labels: true,
-  alertOnly: false
+  roof: true
 };
 
 /**
@@ -666,6 +770,9 @@ export interface StopCauseTargets {
 }
 
 /** Serialisable machine definition (config input). */
+/** Size of a symbol on the floor ({@link MachineDef.footprint}). */
+export type Footprint = 'standard' | [width: number, depth: number];
+
 export interface MachineDef {
   id: string;
   name: string;
@@ -700,7 +807,7 @@ export interface MachineDef {
   commDp?: string;
   /** Live communication status; `false` = machine not connected. */
   connected?: boolean;
-  /** Ordered bubble/popup visibility for every displayable info item (see
+  /** Ordered popup visibility for every displayable info item (see
    * {@link DisplayEntry} / {@link resolveDisplaySlots}). The "Affichage" tab. */
   display?: DisplayEntry[];
   /** Datapoint giving the stop-cause code. */
@@ -765,33 +872,20 @@ export interface MachineDef {
   variant?: string | number;
   /** When true, the machine is not rendered in the 3D scene (still listed/editable). */
   hidden?: boolean;
-  /**
-   * Placement marker of the atelier the machine is placed from ({@link PlacementMarker}): its
-   * position is the marker's plus an offset, kept when the marker moves; moving the machine by
-   * hand adjusts the offset.
-   */
-  markerId?: string;
+  /** When true, a tag over the machine in the 3D scene shows its name; absent, none (Machine Fleet 0.12.0). */
+  showName?: boolean;
   /**
    * "À placer": the machine was laid out automatically by an integration (e.g. a machine that
-   * joined this atelier), so the user still has to place it. Shown on its bubble, its dot and in
+   * joined this atelier), so the user still has to place it. Shown on its label, its dot and in
    * the machine list; cleared as soon as the user moves it ({@link placeMachine}).
    */
   toPlace?: boolean;
   /**
-   * Size of the machine's bubble before {@link bubbleSize}, as a factor of the default one (#59), text included:
-   * still read (the bubble's width, its text at the normal size), replaced by `bubbleSize` on the next resize.
+   * Size of the symbol on the floor: `'standard'`, its model's own size rounded up to whole metres, or the metres
+   * along the symbol's own X and Z (before its rotation). The model is scaled to fit in it, never stretched, and
+   * centred on `x` / `z`. Absent (an atelier laid out before): the model's size as it is.
    */
-  bubbleScale?: number;
-  /**
-   * The machine's bubble sized by hand (winccoa-fra-msp-stma#371): width and height (px). The text keeps its size; the box shows more or
-   * less of the lines. Absent = the default width, as high as its lines.
-   */
-  bubbleSize?: [number, number];
-  /**
-   * The machine's bubble placed by hand (#59): screen offset (px) from the machine's dot to the
-   * bubble's bottom centre, kept at any zoom. Absent = laid out automatically above the machine.
-   */
-  bubbleOffset?: [number, number];
+  footprint?: Footprint;
   /** Rotation about the scene's vertical axis, in degrees (multiple of 45). */
   rotationY?: number;
   /** Custom paint colour applied to the model's principal parts (`#RRGGBB`). */
@@ -816,6 +910,13 @@ export interface MachineDef {
   tiltInvert?: boolean;
   /** Live tilt angle (degrees) pushed from `tiltDp`. */
   tiltAngle?: number;
+  /**
+   * The datapoint each animation of the model that follows a value reads (`Atelier.valueAnimations`), by animation
+   * name; a reference may be used in it (#376).
+   */
+  clipDps?: Record<string, string>;
+  /** Live values of `clipDps`, by animation name. */
+  clipValues?: Record<string, number>;
   /** Bound datapoints flagged for historical archiving (WinCC OA archive config). */
   archivedDps?: string[];
   /** Configured real-time KPIs (TRS/MTBF/MTTR), computed server-side and archived. */
@@ -960,17 +1061,18 @@ export interface Machine extends MachineDef {
   /** Footprint width / depth in metres. */
   w: number;
   d: number;
-  /** World Y of the label anchor (top of bounding box + margin). */
+  /** World Y of the name tag's anchor (top of bounding box + margin). */
   topY: number;
   bbox: { x1: number; x2: number; z1: number; z2: number };
   focus: FocusPose;
+  /** No name tag: the machine is hidden, or its name not asked for (`showName`). */
   suppressLabel: boolean;
   accentConfig?: AccentConfig;
   /** Borrowed PointLight from the pool (assigned per frame by proximity). */
   _light?: PointLight;
 }
 
-/** Kind of a displayable info item (drives label/styling in bubble & popup). */
+/** Kind of a displayable info item (drives label/styling in the popup). */
 export type DisplayKind =
   | 'state'
   | 'stopCause'
@@ -1001,13 +1103,12 @@ export const DISPLAY_KIND_LABEL: Record<DisplayKind, string> = {
 
 /**
  * One row of the unified "Affichage" tab: a displayable info item with its
- * bubble/popup visibility. The ITEM is identified by `ref`
+ * popup visibility (an `inBubble` saved when machines had bubbles is ignored). The ITEM is identified by `ref`
  * (`state` | `stopCause` | `workOrder` | `operation` | `alarmCode` | `param:<key>` | `kpi:<id>`);
  * the display ORDER is the position of the entry within `MachineDef.display`.
  */
 export interface DisplayEntry {
   ref: string;
-  inBubble?: boolean;
   inPopup?: boolean;
 }
 
@@ -1016,7 +1117,6 @@ export interface DisplaySlot {
   ref: string;
   kind: DisplayKind;
   label: string;
-  inBubble: boolean;
   inPopup: boolean;
   /** Set when kind === 'param'. */
   param?: Kpi;
@@ -1041,14 +1141,13 @@ const FIXED_DISPLAY: { ref: string; kind: DisplayKind; label: string }[] = [
  */
 export function resolveDisplaySlots(m: MachineDef): DisplaySlot[] {
   const catalog = new Map<string, DisplaySlot>();
-  for (const f of FIXED_DISPLAY) catalog.set(f.ref, { ...f, inBubble: true, inPopup: true });
+  for (const f of FIXED_DISPLAY) catalog.set(f.ref, { ...f, inPopup: true });
   // Obsolescence (ALI) is only displayable once the machine is linked to an asset.
   if (m.aliAssetId != null && m.aliAssetId !== '') {
     catalog.set('obsolescence', {
       ref: 'obsolescence',
       kind: 'obsolescence',
       label: 'Obsolescence (ALI)',
-      inBubble: false,
       inPopup: true
     });
   }
@@ -1057,7 +1156,6 @@ export function resolveDisplaySlots(m: MachineDef): DisplaySlot[] {
       ref: `param:${p.key}`,
       kind: 'param',
       label: p.label || p.key,
-      inBubble: p.showInBubble === true,
       inPopup: p.showInCard !== false,
       param: p
     });
@@ -1067,7 +1165,6 @@ export function resolveDisplaySlots(m: MachineDef): DisplaySlot[] {
       ref: `kpi:${k.id}`,
       kind: 'kpi',
       label: k.label && k.label !== '' ? k.label : KPI_TYPE_INFO[k.type].label,
-      inBubble: k.showInBubble === true,
       inPopup: k.showInPopup !== false,
       kpi: k
     });
@@ -1078,7 +1175,7 @@ export function resolveDisplaySlots(m: MachineDef): DisplaySlot[] {
     const slot = catalog.get(e.ref);
     if (!slot || seen.has(e.ref)) continue;
     seen.add(e.ref);
-    out.push({ ...slot, inBubble: e.inBubble ?? slot.inBubble, inPopup: e.inPopup ?? slot.inPopup });
+    out.push({ ...slot, inPopup: e.inPopup ?? slot.inPopup });
   }
   for (const [ref, slot] of catalog) if (!seen.has(ref)) out.push(slot);
   return out;
@@ -1148,7 +1245,7 @@ export interface GlbResource {
 /** Alias — graphics resources (GLB or billboard) share the same shape. */
 export type GraphicResource = GlbResource;
 
-/** A saved camera viewpoint (orbit pose). */
+/** A saved view: a camera pose, and the filters shown with it. */
 export interface Viewpoint {
   id: string;
   name: string;
@@ -1156,6 +1253,12 @@ export interface Viewpoint {
   target: [number, number, number];
   /** Camera mode it was saved in (#60); absent = 3D. */
   mode?: '2d' | '3d';
+  /** Tag filter by dimension (filters.ts `FleetFilter`); absent = saved before the filters were: they stay as they are. */
+  filter?: Record<string, string[]>;
+  /** State keys filtered on, saved with {@link filter}. */
+  states?: string[];
+  /** Display toggles shown with it (roof, zones); an absent one stays as it is. */
+  display?: Partial<DisplayConfig>;
 }
 
 /** A workshop ("atelier") — one persisted unit (one DP). */
@@ -1171,6 +1274,12 @@ export interface Atelier {
   mappings: StateMapping[];
   /** Shareable TRS threshold (colour-band) configs referenced by machines. */
   trsThresholds?: TrsThresholds[];
+  /** What the GLB models play in each state; absent = the run animation while producing. */
+  modelAnimations?: ModelAnimations;
+  /** The box that counts of some GLB models; absent: the `mf-footprint` of the model, else the whole model. */
+  modelBoxes?: ModelBoxes;
+  /** The animations of some GLB models that follow a value rather than a state. */
+  valueAnimations?: ValueAnimations;
   /** Saved camera viewpoints. */
   viewpoints?: Viewpoint[];
   /** Id of the viewpoint applied automatically when the 3D view loads. */
@@ -1180,8 +1289,10 @@ export interface Atelier {
    * who has not chosen their own. At most one atelier; set by the role `edit`.
    */
   landing?: boolean;
-  /** Placement markers of this atelier (location pins), machines placed from them. */
-  markers?: PlacementMarker[];
+  /** Areas of the floor, named and coloured; they do not overlap (zones.ts). */
+  zones?: Zone[];
+  /** Step (m) of the layout grid; absent = 1. */
+  gridStep?: number;
   /**
    * Saved version of the atelier, one more at each save, with who saved it, when, and from which open view
    * (winccoa-fra-msp-stma#402): a view sees that someone else saved the atelier since it opened it — it tells its
@@ -1199,50 +1310,19 @@ export interface Atelier {
 }
 
 /**
- * A placement marker of an atelier: a named point of the floor (a post, a landmark) from which
- * machines are placed. A machine bound to it keeps its offset when the marker moves.
+ * A zone of an atelier: a named rectangle of the floor. A machine belongs to the zone its centre stands in, nothing
+ * is stored on the machine. Purely visual: it says nothing of the site's organisation.
  */
-export interface PlacementMarker {
+export interface Zone {
   id: string;
-  label: string;
+  name: string;
+  /** Floor marking (`#rrggbb`). */
+  color: string;
+  /** The corner of lowest x and z (m). */
   x: number;
   z: number;
+  /** Size along x and z (m). */
+  w: number;
+  d: number;
 }
 
-/** The machine placed from a marker at an offset (dx, dz): its position follows from it. */
-export function placeFromMarker<T extends MachineDef>(m: T, marker: PlacementMarker, dx: number, dz: number): T {
-  return { ...m, markerId: marker.id, x: marker.x + dx, z: marker.z + dz };
-}
-
-/**
- * Machines after the markers changed from `before` to `after`: a machine bound to a moved
- * marker moves with it (same offset); one bound to a removed marker keeps its place, unbound.
- */
-export function followMarkers<T extends MachineDef>(
-  machines: T[],
-  before: readonly PlacementMarker[],
-  after: readonly PlacementMarker[]
-): T[] {
-  return machines.map((m) => {
-    if (!m.markerId) return m;
-    const old = before.find((k) => k.id === m.markerId);
-    const now = after.find((k) => k.id === m.markerId);
-    if (!now) {
-      const unbound = { ...m };
-      delete unbound.markerId;
-      return unbound;
-    }
-    if (!old || (old.x === now.x && old.z === now.z)) return m;
-    return { ...m, x: m.x + now.x - old.x, z: m.z + now.z - old.z };
-  });
-}
-
-/** Number of a new marker's default name ("Repère N"): one above the highest N already used. */
-export function nextMarkerNumber(markers: readonly PlacementMarker[]): number {
-  let max = markers.length;
-  for (const k of markers) {
-    const n = /(\d+)\s*$/.exec(k.label);
-    if (n) max = Math.max(max, Number(n[1]));
-  }
-  return max + 1;
-}

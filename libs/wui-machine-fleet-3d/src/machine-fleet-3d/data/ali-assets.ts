@@ -5,7 +5,7 @@
  * Read-only access to the Asset Lifecycle Intelligence (ALI) inventory.
  *
  * A fleet machine can be linked to one ALI asset (see `MachineDef.aliAssetId`)
- * to surface that asset's composite obsolescence/risk score in the 3D bubble and
+ * to surface that asset's composite obsolescence/risk score in the 3D popup and
  * the detail popup. ALI persists one datapoint per asset (type
  * `AssetLifecycle_Asset`, a Struct with String elements `name` + `json`); we
  * read those datapoints directly — this page is a *consumer*, never the owner,

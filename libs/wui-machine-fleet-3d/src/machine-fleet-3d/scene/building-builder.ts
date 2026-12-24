@@ -31,7 +31,8 @@ import {
   MeshStandardMaterial,
   PlaneGeometry,
   RepeatWrapping,
-  SRGBColorSpace
+  SRGBColorSpace,
+  ShadowMaterial
 } from 'three';
 import { DEFAULT_COLUMN_COLOR, type BuildingConfig } from '../types.js';
 import type { BuildingFade } from './building-fade.js';
@@ -47,6 +48,10 @@ export interface BuildingResult {
 }
 
 /** Size (m) of one tile of the cladding texture: one rib every 0.75 m. */
+/** The terrain around the building (m): at least this square, else three times the building's longest side. */
+const TERRAIN_MIN = 600;
+/** How dark the shadows on the terrain are (ShadowMaterial). */
+const TERRAIN_SHADOW = 0.22;
 const CLAD_TILE = 6;
 /** Size (m) of one tile of the Blender kit's baked cladding: 4 ribs. */
 const KIT_CLAD_TILE = 1;
@@ -179,8 +184,12 @@ export class BuildingBuilder {
   }
 
   private addFloor(root: Group, cfg: BuildingConfig): void {
-    const terrainMat = new MeshStandardMaterial({ color: 0x8A_93_A0, roughness: 1 });
-    const terrain = new Mesh(new PlaneGeometry(600, 400), terrainMat);
+    // Only the shadows of the building and the machines: the sky (sky.ts) shows all around, in the
+    // theme's colours (a lit grey ground never matched them, a halo around the building).
+    const terrainMat = new ShadowMaterial({ opacity: TERRAIN_SHADOW, depthWrite: false });
+    const size = Math.max(TERRAIN_MIN, 3 * Math.max(cfg.length, cfg.width));
+    const terrain = new Mesh(new PlaneGeometry(size, size), terrainMat);
+    terrain.renderOrder = -1; // first of the transparent objects (the fading building in front of it)
     terrain.rotation.x = -Math.PI / 2;
     terrain.position.y = -0.02;
     terrain.receiveShadow = true;

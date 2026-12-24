@@ -1,7 +1,7 @@
 # wui-machine-fleet-3d — business & architecture notes
 
 Standalone **Machine Fleet 3D** WebUI page: a 3D digital twin (Three.js) of a
-multi-machine / multi-workshop fleet, with per-machine status and KPI bubbles, a stop-cause
+multi-machine / multi-workshop fleet, with a detail panel per machine, a stop-cause
 catalog, a contextualized machine dashboard (gauge cards + Gantt + alarms + Pareto)
 and an AI assistant.
 
@@ -101,17 +101,31 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   material `mf-accent` repainted with `MachineDef.color` (copied per machine), empty `mf-led` gets the
   state light (colour of the state, disconnected included; one cylinder geometry for every machine, one
   material per colour, both shared — 0.11.1), animation `mf-run` (else the first) plays while
-  the state is producing. How to make such a model: [BLENDER-MODELS.md](BLENDER-MODELS.md). Models are never
+  the state is producing. **Animations by state** (0.11.4): `Atelier.modelAnimations[model ref][mapping id][state]` =
+  `{ clip, once? }` (`clip: ''` = still) replaces that rule for a state, 'disconnected' included, for every machine of the
+  model with that mapping; a clip no longer in the model falls back to the rule (`ModelInstance.setState`). Set in the edit
+  panel (`mf-state-animations`), with a try-out that is not saved. **Animations following a value** (position mode,
+  0.12.0, `value-animations.ts`): `Atelier.valueAnimations[model ref][clip] = { min, max }` and each machine's
+  `MachineDef.clipDps[clip]` (a reference may be used, #376); the live value (`clipValues`, never saved) sets the
+  clip's frame — `min` the first, `max` the last, clamped, `min > max` the other way; no value: the clip is let go of,
+  the model as built. **While it has a value, its nodes are its own**: the state's clip is played without their
+  tracks (`stateClip` filters a copy, `remask` restarts the state's action when that set of nodes changes) — so a
+  model's `mf-run` may keep an arc that blinks, which follows the current on the machines that have a datapoint for it
+  and blinks as before on the others. `ModelInstance.setDrives`: the clip's action is held paused at `time = progress × duration`,
+  a new value reached by an exponential approach (0.2 s) in `advance` — the view draws only while it moves; such a
+  clip is out of the states' choices (`stateClip`, the run fallback takes the next clip). Followed in the machine's
+  live group (`DpKind 'clip'`, only for the clips that follow a value); the edit panel's slider poses it by hand
+  (`tryDrive`, not saved). The tilter's `tiltDp` is the same idea, older and built in (procedural model). How to make such a model: [BLENDER-MODELS.md](BLENDER-MODELS.md). Models are never
   part of the npm package: `dp:` resource or URL served by the web server.
 - **Rendering on demand** (`scene-controller.ts` `tick`, 0.11.0): a frame is drawn only when the camera's
   pose / projection / canvas size changed (compared at each animation frame — orbit, glides, 2D), when a
-  pointer, wheel or key event reaches the view's host (orbit, bubbles, pins), when the API is called
+  pointer, wheel or key event reaches the view's host (orbit, tags, pins), when the API is called
   (`invalidate()`: filters, edit, states…), at most `LIVE_FPS` (10) times a second for live values
   (`updateMachineLive`, 0.11.1), or at most `ANIM_FPS` (30, 60 before 0.11.1) times a second while a GLB
   machine in view plays `mf-run`. An idle view draws nothing. A change that a frame would not show
   otherwise must call `invalidate()` (`invalidate(true)` when it moves something that casts a shadow).
 - **Frame budget** (`scene/render-budget.ts`, 0.11.1 — measured with 1000 machines, 85 % of the page's
-  time went to three.js): a frame that only advances the animations does not lay out the bubbles, pins,
+  time went to three.js): a frame that only advances the animations does not lay out the tags, pins,
   billboards and accent lights again (`layoutDirty`, set by `invalidate()`, a camera move, live values);
   only the `ANIM_BUDGET` (100) nearest animated machines inside the view frustum advance, the others hold
   their pose (their state light still follows). **Static matrices**: every machine's nodes have
@@ -125,11 +139,57 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   (`updateMachineLive`); the view itself (counts, filter bar, machine list, detail card) re-renders at most every
   `LIVE_RENDER_MS` (200) — the new `machines` reference used to be assigned for each value received.
 - **Shadows** (0.11.0): `shadowMap.autoUpdate = false`; the sun's shadow camera is framed on the building
-  and the machines (bounding circle + margin, `fitShadow`), map 2048²; the map is drawn again when the
+  and the machines — since 0.11.4 their box's corners as the sun sees them, no longer the bounding circle of a
+  square, which spent most texels on nothing for a long building (`fitShadow`) —, map 4096² where the GPU takes
+  8192² textures, else 2048² (drawn only when the scene changes: memory, not frame time); the map is drawn again when the
   scene changed and when the building fade changed (camera moved) — no longer for the animations (0.11.1:
   the moving parts keep the shadow of where they stood, the shadow pass every second frame is gone).
   Lighting: image-based (`RoomEnvironment` prefiltered once) + hemisphere + sun, exposure 1.0; the former
   ambient, rim and fill lights are gone.
+  Tone mapping Khronos PBR Neutral since 0.11.4 (ACES before: it shifted and greyed the palette and the states).
+- **Ambient occlusion** (`scene/ambient-occlusion.ts`, 0.11.4, 3D view only): the scene is drawn once into a
+  multisampled half-float target with a depth texture; three's `GTAOPass` rebuilds the normals from that depth
+  (`setGBuffer(depth)`: no second pass over the machines), works at half resolution, denoised, then `OutputPass`
+  tone-maps to the canvas. **Off** (tried, not kept): `setAmbientOcclusion(true)` turns it on;
+  off, the frame goes straight to the canvas, as in the 2D view. A GPU without half-float targets never gets it.
+- **Selection outline** (`scene/selection-outline.ts`, 0.11.4): the machine of the open detail card
+  (`setSelected`) is outlined over the frame, seen through walls and machines: its meshes, put on
+  `OUTLINE_LAYER` (the lights too — a pass without them would change three.js' lights state and every lit
+  material would check its program again), drawn white into a mask, then a quad paints a 3 CSS px band around
+  it, white at 90 % (the theme colour was too loud; 2 px at 75 % was too faint). Both passes are clipped to the machine's box on screen and run only while a
+  machine is selected; the canvas keeps its MSAA (no post-processing chain).
+- **Sky and fog** (`scene/sky.ts`, 0.11.4): a vertical gradient across the canvas (`scene.background`, a 2×256
+  texture, no cost per frame), soft blue-grey at the top, lighter and a touch warm low down. Not a dome:
+  the view looks down on the building (38° by default, its top edge 15° below the horizon) and never
+  reaches the horizon — a dome seen from above was a bowl of rings. The terrain is a `ShadowMaterial`
+  (the shadows only): a lit grey ground never matched the theme's sky (a halo around the building).
+  Colours mix the iX tokens (`--theme-color-1/-2/-info/-warning/-std-text`), resolved by
+  `mf-atelier-view` on a probe element and read again when the shell switches the theme
+  (MutationObserver on `<html>`/`<body>`). The linear fog has the horizon's colour and starts past
+  the whole building (orbit distance + its diagonal): no machine is ever fogged. The plan
+  (orthographic) has no fog (pushed out of reach, not removed: that would recompile every material).
+  An atelier may have its own sky (`building.sky`, edit panel, Atelier tab): a preset of `SKY_PRESETS` or two
+  `#rrggbb` colours, the fog taking the horizon's; it then no longer follows the theme (`chosenSky`, null = the theme).
+  Reflections stay the RoomEnvironment of `scene.environment`; the hemisphere light is unchanged.
+- **Edit mode and its panel** (0.11.4): outside it the atelier view only has the viewer's tools (display toggles, saved
+  views, list) and the « Edit » button (role `edit`; disabled while someone else holds the lock). `startEditing` takes the edit
+  lock and lays over the scene the tools (select and move, layout, zones, add a symbol, undo, redo) and `mf-edit-panel`;
+  `stopEditing` makes the save still waiting, then gives the lock back. A frame around the
+  scene and a badge say so. The scene keeps its size and nothing of its overlay moves: the panel keeps clear of the saved
+  views and of the navigation pad. The detail card is not shown meanwhile. Dialogs are
+  writable in edit mode only.
+  - `mf-edit-panel` holds no data: it is given the atelier and tells the changed properties. Tabs: symbol, layout, zones, atelier (name, building,
+    sky, opening view), display, library, file (import, export, delete). The dense editors stay dialogs, opened from it.
+  - Changes are live: `showInScene` rebuilds at most every 80 ms, a symbol alone (`SceneController.replaceMachine`), the save
+    waits 500 ms. There is no Cancel.
+  - Its tab, side, width and open state are the user's (`loadEditPanel` / `saveEditPanel` of wui-fleet-core, key `editPanel` of
+    the `fleet-views` setting).
+  - In edit mode a click that does not move (5 px) selects the machine and shows its tab.
+- **Click on the selected machine** (`click-select.ts`, 0.11.4): lets it go after 300 ms, unless a second click makes it
+  a double click.
+- **Double click** (`scene/close-up.ts`, 0.11.4): on a machine (model, dot, tag) outside edit mode, the camera
+  frames it as the panel's focus does, before its front (+Z of the model, turned by `rotationY`: `frontDirection`); again, back to the pose before. A camera moved away since (more than twice the
+  close-up's distance) or a 2D / 3D switch forgets the way back.
 - **Building** (`scene/building-builder.ts`, `scene/building-fade.ts`, 0.11.0): opaque ribbed cladding
   (walls, gables, roof); a shader rule fades, in a gradient, what stands between the camera and the orbit
   target — in front of the vertical plane through the target — and the walls seen face-on: full at the
@@ -151,31 +211,91 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   names arrive without Blender's dot (`mf-post.001` → `mf-post001`): `partName` drops the suffix. Files and how to
   make them: [BLENDER-MODELS.md § 7](BLENDER-MODELS.md#7-building-kit-optional).
 - **Unified display**: single source of truth `MachineDef.display?: DisplayEntry[]`
-  (`{ref, inBubble, inPopup}`, order = index). `ref` ∈ `state | stopCause | workOrder |
+  (`{ref, inPopup, inDashboard?}`, order = index; an `inBubble` saved before 0.12.0 is ignored). `ref` ∈ `state | stopCause | workOrder |
   operation | param:<key> | kpi:<id>`. `resolveDisplaySlots(m)` builds the ordered
   catalog; items missing from `display` are auto-added (new params/KPIs
   appear on their own). The old scattered visibility toggles have been removed.
-- **Bubbles** (`scene/label-manager.ts`): each sits right above its machine (#55), decluttered
-  every frame — the cheapest free spot around its own (up first, then sideways, below last; the
-  other machines' dots kept clear), a leader only for a bubble moved away. A third larger than the
-  first ones, every size in `em`, so `MachineDef.bubbleScale` (0.6–2.5) scales the whole bubble;
-  in edit mode a bubble is dragged to a spot of its own (`MachineDef.bubbleOffset`, px from the
-  dot, kept at any zoom) and resized by its corner, ↺ back to automatic (#59).
-  `DisplayConfig.bubblesOnHover` (edit toolbar, eye — the atelier's, for everyone): a bubble shows
-  only while the pointer is over the machine's on-screen box + 16 px, or its dot / bubble (#56).
-- **Placement markers** (`Atelier.markers`, `MachineDef.markerId`, SDS 2.2 SL-IMP-02) are
-  **location pins** (`scene/marker-pins.ts`): HTML overlay elements projected from their floor
-  point, the same size on screen at any zoom — no 3D post. They show in **edit mode only**. The
-  toolbar's pin button (role `edit`) places one: a ghost pin follows the pointer, a click on the
-  floor drops it ("Repère N"); in edit mode a pin is dragged, and a click on it opens its editor
-  (name, delete). A machine is bound to a marker in the machine dialog (marker + offset X / Z) and
-  follows it (#58, #63).
+- **Name tags** (`scene/label-manager.ts`, 0.12.0 — they replaced the bubbles of KPIs, redundant with the detail panel and
+  unusable with a finger, and their status dots): only for a symbol with `MachineDef.showName` (off by default; Symbol tab,
+  « Afficher son nom au-dessus », and the symbol's dialog; `Machine.suppressLabel` otherwise), a small tag over it, its name
+  edged in its state's colour, tooltip "name — state" (or "à placer", dashed). Hidden while the tools of the floor are in use,
+  and beyond a distance from the building's size. Each tag sits right above its machine (#55), decluttered every frame — the
+  cheapest free spot around its own (up first, then sideways, below last), a leader from the top of the machine only for a
+  tag moved away. A tap or a click selects (detail panel), a double click frames the machine; nothing is dragged
+  or resized. The fields the bubbles left in stored ateliers (`bubbleOffset`, `bubbleSize`, `bubbleScale`,
+  `display.labels`, `alertOnly`, `bubblesOnHover`, `inBubble`, `showInBubble`) are ignored, not removed.
+- **Layout tool** (`layout/`, `scene/layout-tool.ts`, `scene/layout-overlay.ts`, 0.12.0): the tools of the floor work on the plan, the
+  whole floor framed; leaving them gives the 3D view back. Meanwhile the roof and the tags are hidden.
+  - `layout/` is pure and tested without a scene: `geometry.ts` (grid, snapping, overlaps, free places), `footprint.ts` (sizes),
+    `arrange.ts`, `zone-edit.ts`, `layout-actions.ts` (what each tool changes), `edit-history.ts`.
+  - The grid starts at the building's corner; the lines of columns are extra guides when they fall off its step. What snaps is the
+    symbol's nearest **edge**, not its middle: two symbols of different widths line up side by side.
+  - A move, a turn or a size only re-poses the model (`SceneController.syncPlacements`); nothing is rebuilt.
+- **Size of a symbol** (`MachineDef.footprint`, 0.12.0): `'standard'` (the model's size rounded to whole metres, 1 m at least) or
+  `[width, depth]`. The model is scaled as a whole to fit in it and centred on `x`, `z`. Absent: the model as it is, times
+  `symbolScale`, its origin on `x`, `z` — how ateliers saved before were drawn, and still are.
+- **States by each machine's mapping** (0.12.0, `machineStateLook` of wui-fleet-core): the LED colour of a GLB model and
+  whether it plays its run animation, the floor mark, the name tag and the row of the symbol list take the colour, label and
+  producing states of the machine's own mapping (`stateMappingId`, else the atelier's first). Before, one map merged from every
+  mapping of the atelier (the first mapping winning a key) coloured them all; the statistics (`fleetStats`) still read it.
+  The state mappings dialog opens on the mapping in question (`initialId`: the symbol's, from its dialog; from the edit
+  panel the selected symbol's, else the most used) and its selector counts the machines of each (`usage`, `mappingItemLabel`):
+  an atelier may keep a mapping no machine uses, whose colours are not the ones shown.
+- **Symbol list by zone** (`machine-groups.ts`, `ui/mf-config-panel.ts`, 0.12.0): with zones, the list is one section per
+  zone holding a machine (`zoneOf`), in the zones' order, then `NO_ZONE` (no zone, to place included); each group keeps the
+  list's order (disconnected, then by severity) and its `fleetStats` in its header. Folded groups: the viewer's own, per atelier
+  (`AtelierViewPrefs.folded`, `wui:fold`); a search ignores them. The header's button frames the zone (`wui:zone` → `openZone`).
+- **Floor marking** (`layout/floor-marks.ts`, `scene/alert-marks.ts`, `DisplayConfig.floorMarks`, 0.12.0): the machines out
+  of their mapping's normal state (`abnormal`, default: `StateMapping.normalState`, none set — out of production,
+  `isNormalState`), or in a fault (`faults`), or none (`off`), get a mark on the floor in the colour their own mapping gives
+  their state (`machineStateLook`) — a band 0.15 m off the symbol's rectangle, 0.42 m wide, rounded, striped at 45°
+  in the state's colour and black like a safety tape (stripes blended by `fwidth` where finer than a pixel), a 0.7 m glow, and a
+  curtain of light 2 m high rising from the band's middle line, fading upwards (`DisplayConfig.floorCurtain`, absent = shown): a
+  second `InstancedMesh`, a strip around a rounded rectangle placed by the shader from each mark's half-size. Per atelier, Display tab;
+  not a viewer's own toggle. None in edit mode (the floor shows the layout), nor for a machine hidden, filtered out, to place or
+  not connected.
+  - One `InstancedMesh` with a small shader: one draw call whatever the number; the models are not touched (no material
+    cloned, no emissive blinking that would fight the PBR light and the state colours of the tags).
+  - A new mark (or one for another state) pulses `PULSE_SECONDS` (12 s), then stays still; the mark of a machine in a fault
+    (`isFaultState`) breathes as long as it lasts (`BREATH_PERIOD` 2 s, its phase counted on the CPU, `breath`). The tick
+    draws on, at `ANIM_FPS`, only while one pulses or a fault is marked; else the view draws on demand again. In the first 3 s after the machines are set the marks are not new — the first
+    live values would make them all pulse at opening.
+  - The shader's clock counts from the last update of the marks (float32 precision in a view left open for weeks).
+- **Model box** (`layout/model-box.ts`, `Atelier.modelBoxes`, 0.12.0): what of a model is clicked and laid out — a door that
+  opens, a pipe or a ladder left out. The atelier's box for the GLB (by model reference, edit panel, Symbol tab: one for every
+  symbol of the model), else the GLB's `mf-footprint` object (read at load, then taken out of what is drawn), else the whole
+  model. It is the `NativeSize` of footprint.ts: the standard size, the scale of a symbol with a footprint and its rectangle
+  come from it — a model given a smaller box makes its standard-size symbols larger. A symbol without a footprint keeps its
+  position (its model's origin), its rectangle follows the box.
+  - The click (`machineAt`) and the hover (`machineNear`) test the boxes, not the triangles: one ray–box test per machine
+    (the ray brought into the machine's frame, so the box turns and scales with it), the nearest wins; a billboard's box is
+    square, its card turning to face the camera. Nothing of the models is walked through at a click or a move of the pointer.
+  - In edit mode the selected symbol's box is drawn in lines (`boxLines`, the theme's primary colour, seen through).
+  - Only a GLB shown has one to set: a procedural symbol, a billboard or a model not loaded yet keeps its whole box.
+- **Undo** (`layout/edit-history.ts`): one text of the atelier per step, 100 at most, for the time of the edit session. Live values, the
+  revision and the landing page are not in it. An undone step is saved like any change.
+- **Zones** (`Atelier.zones`, wui-fleet-core `zones.ts`, 0.12.0; SDS 2.2 SL-IMP-02): rectangles along the axes that never
+  overlap. A machine keeps no link to its zone: `zoneOf` finds the one its centre stands in, so there is nothing to keep in step.
+  They only organise the view — the site's organisation (rights, workcenters) is elsewhere. In the filters the zone is the
+  dimension `@zone` (`ZONE_DIMENSION`).
+  - Dragged over another zone, a zone is drawn red and left where it was when let go. Typed in the panel (corner, size), a
+    value over another zone is not refused either: the zone is drawn red as typed, its fields show it marked invalid, and
+    nothing is saved until a value fits (`zoneDraft` of `mf-atelier-view`, `LayoutState.zoneDraft`). It is forgotten as soon
+    as the zones change otherwise, another zone is selected or the tool changes; a name or a colour is saved meanwhile.
+- **Placement markers** (`Atelier.markers`, `MachineDef.markerId`, before 0.12.0) are gone: zones replace them. What an
+  atelier saved of them is left in its document and ignored; the machines' positions are absolute, nothing moves. The
+  « Emplacement » of a symbol (`MachineDef.loc`, e.g. C7) is a free location code, not a marker.
 - **Viewpoints and default page** (#60): *public* viewpoints and default viewpoint stay in the
   atelier (`viewpoints`, `defaultViewpointId`), written by the role `edit`; every user also has
   *their own* (`wui-fleet-core` `user-views.ts`, user setting `fleet-views` → `WUI_MF_VIEWS`),
-  whose default wins for them. A viewpoint keeps its 2D / 3D mode. Default page: the user's own
+  whose default wins for them. A viewpoint keeps its 2D / 3D mode and, since 0.11.4, the filters
+  (`filter`, `states`) and the display toggles (`display`; absent in older ones: the current ones stay),
+  put back for the viewer only (`userDisplay`), never in the atelier. They are in the bar of
+  `mf-view-tabs`: "+" saves, the selected view's menu renames, sets the default, updates, deletes;
+  the public ones are written with the role `views`. Default page: the user's own
   ("Ma page par défaut", their settings) else the public one (`Atelier.landing`, one atelier at
-  most, role `edit`), opened on arriving at `/fleet-3d` (not when coming back from an atelier).
+  most), opened on arriving at `/fleet-3d` (not when coming back from an atelier). Since 0.12.0 neither is set
+  from the view any more (the « Welcome atelier » button is gone): the ones already set still apply.
   No separate "public views" role: the atelier DP is written through `/api/fleet`, which checks
   `edit` for the whole DP — a narrower role would need a store of its own.
 - **Opening view** (#70): an atelier opened without a default viewpoint (neither the user's nor
@@ -189,7 +309,7 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
     default of every atelier, DP **`MachineFleet3D_Settings`** (type of the same name, element
     `json`: `{ openingView: { mode, tilt, margin } }`), role **`configure`** (checked by
     `/api/fleet`, fleet-closures `fleetRules.ts`), traced in `AuditTrail_Fleet`;
-  - **atelier** — the "Vue d'ouverture" button of the toolbar (`mf-opening-dialog`):
+  - **atelier** — "Vue d'ouverture" in the edit panel, Atelier tab (`mf-opening-dialog`):
     `Atelier.opening = { front?, view? }` (no `view` = the module's), role `edit`.
 
   Both dialogs share `mf-opening-editor`: the three choice cards rendered live, tilt and margin
@@ -217,7 +337,7 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   stored one is ignored), and the tag dimensions "Îlot" / "Workcenter" an integration may still
   write are neither offered by the filter bar nor filtered on (`isFilterDimension`).
 - **Each user's own choices** (added 2026-11): the tag and state filters, the display toggles (roof,
-  labels, alerts only — outside edit mode they are the viewer's own, over the atelier's; in edit
+  zones — outside edit mode they are the viewer's own, over the atelier's; in edit
   mode they change the atelier's), the machine dashboard filter, and the selections of the stop
   analysis, the KPI analysis and the closures (ateliers, machines, period — a span ending today
   or fixed dates —, sort, tab, year) are kept in the user's **WinCC OA user settings**: one DP
@@ -225,10 +345,10 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   `WUI_MF_ATELIERS`, `WUI_MF_DASHBOARD`, `WUI_MF_STOP_ANALYSIS`, `WUI_MF_KPI_ANALYSIS`,
   `WUI_MF_CLOSURES`), the base definition `_uss_<setting>` created on first need, `.Content`,
   `.Format`, `.FullName` and `.SettingName` written as WinCC OA's `usr_addNewSetting` does. Each
-  user finds them on any workstation, and again after "Switch user". What a bubble shows is
+  user finds them on any workstation, and again after "Switch user". What the popup shows is
   not a per-user choice: it is the atelier's configuration ("Affichage" tab), the same for
-  everyone (the "My bubbles" menu was removed, #64; its stored `lines` / `hidden` are ignored and
-  dropped on the next write). Page side:
+  everyone (the "My bubbles" menu was removed, #64, the viewer's own bubbles in 0.12.0; what they
+  stored is ignored and dropped on the next write). Page side:
   `wui-fleet-core` `settings-cache.ts` (synchronous cache, loaded on every login),
   `user-settings.ts` (deferred writes), `fleet-settings-service.ts` (token and user from the
   shell), `page-prefs.ts` (a page's selection). The choices a browser kept before (localStorage
@@ -238,7 +358,7 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
 
 ### Real-time KPI (kpiCalc manager) — TRS / MTBF / MTTR
 Computed **server-side** over a sliding window, DPs archived for trending, value
-pushed into the 3D bubble. `KpiType = 'TRS'|'MTBF'|'MTTR'` (TRS in `%`, MTBF/MTTR in `min`).
+pushed into the machine popup. `KpiType = 'TRS'|'MTBF'|'MTTR'` (TRS in `%`, MTBF/MTTR in `min`).
 
 - Required = opening − planned stops.
 - **TRS** = (required − unplanned) / required × 100.
@@ -262,7 +382,7 @@ pushed into the 3D bubble. `KpiType = 'TRS'|'MTBF'|'MTTR'` (TRS in `%`, MTBF/MTT
 - `formatStopCause(catalog, code)` → `"code — description"` for a known code; for an
   **unknown** code, falls back to the `isDefault` entry (demo catalog: `{code:"NC",
   description:"Non catégorisé / hors catalogue", isDefault:true}`), otherwise the raw code. Used
-  by the bubble, the machine popup and the stop-analysis engine.
+  by the machine popup and the stop-analysis engine.
 
 ### Contextualized machine dashboard (built-in, no echarts)
 - Full-screen overlay `mf-machine-dashboard` (100 % of the viewport), four stacked
@@ -341,15 +461,8 @@ pushed into the 3D bubble. `KpiType = 'TRS'|'MTBF'|'MTTR'` (TRS in `%`, MTBF/MTT
 - Custom links: `MachineDef.dashboardLinks?` (`{label,icon,url}`, max 3) → extra
   buttons in the popup, opened in a new tab (`noopener,noreferrer`).
 
-### 3D bubble layout
-Gutter callout: `setBuildingBounds` pushes the building footprint;
-each frame `projectBuildingRect` projects the 8 corners → screen AABB, and `placeBubbles`
-pushes each bubble into the left/right gutter **beyond** the building (depending on the side
-of the machine), stacked vertically, with a leader from the dot to the inner edge. Fallback
-`placeBubblesAbove` if there are no bounds. Multiple KPIs stacked one per row.
-
 ### Camera glides and the showcase film (added 2026-10)
-- What a button asks of the camera — a preset (Top / Front / Side / Iso), "fly to machine"
+- What a button asks of the camera — a preset (top / front / left / right / isometric), "fly to machine"
   (a row of the machine list), a saved viewpoint, the default view, a rotate / tilt / zoom step —
   is eased (`OrbitController.glideTo`: 900 ms for a viewpoint, 320 ms for a step), so the eye
   follows where the camera goes. A drag or the wheel takes over at once, from where the camera
@@ -408,7 +521,7 @@ does not exist is left out by its subscription (wui-fleet-core `connectChecked`)
   named `MachineFleet3D_Kpi_<sanitize(machineId)>_<sanitize(kpiId)>` (sanitize:
   `[^A-Za-z0-9_]→_`). Per-KPI NGA archiving driven by `MachineKpi.archive`/`archiveGroup`
   (`disableArchived` / `ensureArchived`). Re-reads config+closures+KPIs every 60 s,
-  base tick 15 s. 3D bubble subscribed to `…_<kpiId>.value` via `DpTarget` kind `kpiCalc`.
+  base tick 15 s. 3D popup subscribed to `…_<kpiId>.value` via `DpTarget` kind `kpiCalc`.
 - **aiAssistant** (manager of `wui-ai-kit`, deployed by this module, `manual` since 0.3.0 — the
   assistant is off until `dashboard-features.json` enables it): hosts the **vRPC service `AiAssistant`** (`Chat`
   function). 3-tier architecture: WebUI `mf-ai-prompt` → `POST /api/ai/chat` (webserver,
@@ -476,7 +589,7 @@ All writes are best-effort (never throw into the edit), no-op when the store is 
   - The atelier view and the overview follow **one group per machine** (winccoa-wui-pages#109,
     wui-fleet-core `GroupedFollow`, plan in `live-plan.ts`): the references (#376) in a group of
     their own, then each machine's state inputs, stop causes, information and kpiCalc datapoints and
-    the lines it shows (bubble, popup — `shownSlots` — and context lines) once its references are
+    the lines it shows (popup — `shownSlots` — and context lines) once its references are
     known. A change sends that machine's values only; a reference naming another datapoint redoes
     that machine only; `sync` keeps an unchanged group open, so the view gives the values already
     received (`lastValues`) to the targets it rebuilds. No `dpGet` before: `connectChecked` splits a
@@ -565,7 +678,7 @@ All OPEN until an admin assigns groups in `/app-security`
   `canEdit` boolean prop of `mf-atelier-overview` and `mf-atelier-view` (which no
   longer subscribe to `canEditFleet$` themselves; the shell owns both
   subscriptions). It hides every atelier mutation: create/import-demo (overview),
-  rename/delete atelier, move-machines edit mode, JSON import, viewpoint
+  the whole edit mode of an atelier (its button, tools and panel: rename, delete, building, JSON import), viewpoint
   save/rename/delete/default, machine add/edit/delete and the write side of the
   dialogs (`.canEdit` prop chain). The 3D view drops out of a live edit-mode
   session when the grant is revoked (`willUpdate` on `canEdit`).
@@ -574,7 +687,7 @@ All OPEN until an admin assigns groups in `/app-security`
   the `roleAi` prop).
 
 Read-only data (3D scene, cards, machine popups, dashboards, exports) is never
-unrendered by `edit`/`ai` — only by `view`.
+unrendered by `edit`/`ai` — only by `view`: without `edit`, the export is in the toolbar, not in the edit panel.
 
 ## Dashboard widgets (added 2026-09)
 
@@ -583,3 +696,10 @@ The Gantt and the stop-cause Pareto of `mf-machine-dashboard` also exist as two
 source `libs/wui-machine-fleet-3d/oa-data/WebUI/widgets-v2/MachineFleet/`), fed by the dashboard's historic
 `data-point` contexts instead of `dpGetPeriod`. See
 [docs/machine-fleet-widgets/README.md](../machine-fleet-widgets/README.md) and its NOTES.
+
+## JSON import is saved (fixed 2026-12)
+
+Importing an atelier JSON into the 3D view replaced the scene but never called
+`scheduleSave()`: the import was only shown, and the next opening came back to the
+stored atelier unless another edit followed. `onImportFile` now ends with
+`scheduleSave()`, with the same guards as any edit (edit lock, `displayOnly`).

@@ -1,7 +1,7 @@
 # Integrate the Machine Fleet 3D page (`@visuelconcept-winccoa/wui-machine-fleet-3d`) — source mode, Tier hub
 
 **Standalone WinCC OA WebUI** page: a **three.js 3D view** of the machine fleet (`/fleet-3d`)
-with per-machine **status/KPI bubbles**, a **stop-cause catalog**, a contextual machine
+with a per-machine **detail panel** (optional name tags), a **stop-cause catalog**, a contextual machine
 dashboard (**gauge cards + Gantt + alarms + Pareto**) and an **AI assistant**
 (`/api/ai` bridge).
 It is a **hub**: frontend + `/api/ai` backend module + the **`aiAssistant`** Node manager
@@ -63,9 +63,9 @@ by `wui build`: on a production site, stop `machineSim` and remove its `config/p
 console — details in [README.md](README.md#upgrading-to-03).
 
 ## Verify
-1. Logged in → **"Parc machines 3D"** (3D machine fleet) entry, `/fleet-3d` loads the 3D view (per-machine status/KPI bubbles).
+1. Logged in → **"Parc machines 3D"** (3D machine fleet) entry, `/fleet-3d` loads the 3D view (a detail panel per machine on click).
 2. `GET https://<dashboard>/api/ai/health` → `ok` response (the AI bridge is mounted); `GET https://<dashboard>/api/ai/fleet/workshops` → `{ ok: true, ateliers: [...] }` (the atelier listing for embedding hosts, role `view`); logged in, `GET https://<dashboard>/api/ai/fleet/settings/fleet-filter` from the page → `{ ok: true, value }` (the user's own filters; 401 without a WebUI token).
-3. The state and parameter bubbles follow the machines' bound datapoints; configured KPIs show once `kpiCalc` ([`fleet-kpi-analysis`](../wui-fleet-kpi-analysis/INTEGRATION.md)) runs; the AI assistant responds via `aiAssistant` (MCP tools require the optional external MCP server).
+3. The machines and the detail panel follow the machines' bound datapoints; configured KPIs show once `kpiCalc` ([`fleet-kpi-analysis`](../wui-fleet-kpi-analysis/INTEGRATION.md)) runs; the AI assistant responds via `aiAssistant` (MCP tools require the optional external MCP server).
 
 ## Notes / security
 - **Embedding** one atelier in another module (`<wui-fleet-3d-view>`, `GET /api/ai/fleet/workshops`): [EMBEDDING.md](EMBEDDING.md). The atelier routes need the module's `view` role, checked against the caller's verified WebUI token (`backend/fleetGuard.ts`).

@@ -3,6 +3,116 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
+## 0.12.0 — unreleased
+
+The atelier is laid out on a grid, its symbols have standard sizes, and zones replace the placement markers. An atelier saved
+before opens as it was: nothing moves or changes size until it is asked for.
+
+- **Layout tool** (edit mode): the plan from above with a grid on the floor (0.5, 1, 2 or 5 m, saved in the atelier). A symbol is
+  dragged and its **edges** snap to the grid and to the lines of columns; Alt places it freely. Two symbols that overlap turn
+  red — a warning, never a refusal.
+- **« To place » tray**: new symbols wait there and are dragged onto the floor, or put in the nearest free space.
+- **Several symbols at once**: Ctrl or Shift + click, Shift + drag over an area; align, spread, turn a quarter, duplicate, delete.
+  Keys: arrows (one step, Alt 0.1 m), R, Ctrl+D, Delete, Escape.
+- **Undo and redo** (Ctrl+Z, Ctrl+Y): the changes of the edit session.
+- **Standard sizes** (`MachineDef.footprint`): a new symbol takes the size of its model rounded to whole metres, the model fitted
+  without being stretched; or a size of one's own. It replaces the free scale factor, still read for the symbols that have one.
+  « Standard sizes » and « Align to the grid » tidy an existing atelier on demand.
+- **Zones** (`Atelier.zones`): named, coloured rectangles drawn on the floor. A machine belongs to the zone it stands in; moving a zone
+  takes its machines along, resizing it does not. The position of a machine is told from the corner of its zone.
+- **Zones while viewing**: each shows its name and how many machines are in fault, stopped, producing or offline; a click frames it; the
+  zone is a filter; a display toggle hides them all.
+- **Model box**: what of a 3D model is clicked and laid out on the floor — a furnace's door that opens, a pipe or a ladder left
+  out. A box mesh `mf-footprint` in the GLB sets it (not drawn); the atelier may set its own per model (Symbol tab, « Model box »);
+  else the whole model, as before. The selected symbol's box is drawn in edit mode. The click and the hover test these boxes
+  instead of every triangle of every model: a gap in a model no longer lets the click through, and a large atelier answers the
+  pointer faster.
+- **Replace a resource's file** (graphics catalogue): a GLB or an icon takes a new file and keeps its reference — its symbols, and the
+  boxes and animations set for it, stay; the open view shows the new file at once.
+- **Zone size typed over another zone**: drawn red as typed and kept in the fields, not refused; saved once it fits.
+- **Animations following a value** (position mode): an animation of a GLB model follows a datapoint instead of a state — a
+  door open as far as its value says, a carriage where it is on its rail, a tilt. The range (value at the first frame, at the
+  last) is set once for the model, the datapoint per symbol (Symbol tab, « Animations following a value »), with a slider to see
+  it at any point. A new value is reached smoothly; the view draws only while it moves. While it has a value, it alone
+  moves its parts: the run animation may move them too (an arc that blinks follows the current where it is known).
+- **Floor marking** (Display tab, `DisplayConfig.floorMarks`): under each machine out of its normal state — or in a fault, or none —
+  a band around it like a factory's safety tape — stripes of its state's colour and black, rounded corners — a glow, and a
+  curtain of light rising from the band and fading upwards, seen from afar and over the machine (« Curtain of light », on by
+  default). A new one pulses a few seconds, its stripes running, then stays still; a fault's breathes as long as it lasts. Readable on a light floor as on a dark one, seen from
+  afar and through the roof's gaps, without hiding the model. Not shown in edit mode, nor for a machine not connected.
+- **Placement markers are gone**, and the conversion of an old atelier's markers into zones with them: what an atelier saved of
+  them is ignored, its machines do not move. The symbol's « Marker (e.g. C7) » field is now « Location (e.g. C7) »: it always was a
+  free location code.
+- **States shown with each machine's own mapping**: the LED of a GLB model and its run animation, the floor mark, the name tag
+  and the symbol list take the colours and states of the machine's state mapping — no longer those of whichever mapping of the
+  atelier named the state first.
+- **State mappings dialog opens on the machine's mapping**: from a symbol (« Manage state mappings ») on its own mapping, from the
+  Display tab on the selected symbol's or else the one driving the most machines — no longer always the first, which may drive
+  none. Each mapping in its selector tells how many machines it drives (« MES — 53 machines », « Standard — no machine »).
+- **Normal state of a state mapping** (state mappings dialog, « Normal state »; absent: every producing state): the floor marks
+  machines out of their normal state by default (« Out of their normal state », Display tab), or the faults only, or none.
+- **Symbol list grouped by zone**: when the atelier has zones, one section per zone holding a machine, in the zones' order, the
+  machines in no zone last. Its header gives the zone's colour, its name, its counts of faults, stops, production and not
+  connected, and a button that frames it; it folds, and every zone folds or unfolds at once. The zones folded are each
+  viewer's own, kept per atelier. A search shows every section with a match, unfolded. An atelier without zones keeps one list.
+- **The bubbles and the status dots are gone**: the machine's model is clicked or tapped, and its panel says the rest. A
+  symbol may show its name over it (« Show its name over it », Symbol tab and the symbol's dialog; off by default): a small
+  tag edged in its state's colour, which a tap or a click selects too. Nothing to drag, resize or hover: the same with a finger as with a
+  mouse. Gone with them: the « Labels » and « Alerts only » buttons, « Show on hover only » (Display tab), the « Bubble » column
+  of the Affichage tab (the popup and dashboard columns stay), and each viewer's own bubbles. The places, sizes and lines of the
+  bubbles saved in an atelier are left in it and ignored.
+- **The « Welcome atelier » button is gone**: the atelier opened first is no longer chosen from the view. The one already chosen
+  (the atelier's `landing`, and a viewer's own default page) still opens first.
+- Requires wui-fleet-core `^0.3.9`.
+
+## 0.11.4 — unreleased
+
+The atelier has an edit mode, the 3D view looks better at no cost per frame, and an atelier JSON import is saved.
+
+- **Edit mode**: « Edit » reserves the atelier and lays the editing tools over the scene, « Done » gives it back. The
+  toolbar only keeps the viewer's tools. A small palette (select and move, markers, add a symbol) faces a panel with tabs —
+  symbol, atelier, display, library, file — which moves to either side, resizes and closes, and stays as each user left it.
+- **A GLB model's animations are given to the states**: the Symbol tab lists the state mapping's states, each automatic
+  (`mf-run` while producing, as before), still, or one of the model's animations, in a loop or once; a button plays it on
+  the machine. One setting for every machine with that model and mapping, saved in the atelier. `glbpack.py` now keeps
+  several animations, gathered by name (`clip_name="mf-run"` for the former single one).
+- **Building, sky and the everyday settings of a symbol are set in the panel, live**: seen at once in the scene and saved as
+  they are made. The Building configuration dialog is gone (and its Cancel with it).
+- **Symbols are selected in edit mode too**: a click shows the settings, a drag moves; a trembling click no longer moves.
+- **The last change is saved when the view is left** at once: made less than half a second before, it was lost.
+- **Without the role `edit`**, the read-only buttons to the building, opening view, mappings and catalog are gone; the export stays.
+
+- **Neutral tone mapping** (Khronos PBR Neutral) instead of ACES: the palette's and the states' colours are no longer
+  shifted or greyed.
+- **Sharper shadows**: 4096² where the GPU takes 8192 (2048² otherwise), and the sun's frustum fitted to the box of
+  the building and the machines as the sun sees it, instead of a square around its bounding circle.
+- **Selection outline**: the machine of the open detail card is outlined, seen through walls and machines (3 px,
+  white at 90 %). Drawn in a mask pass clipped to the machine's box on screen, only while a machine is selected.
+- **Sky and fog**: a vertical gradient behind the 3D view, in the colours of the iX theme (light or dark, followed
+  live), and a far linear fog of the horizon's colour that starts past the whole building (no machine is ever
+  fogged). The terrain only takes the shadows. The plan (2D) has no fog.
+- **The sky is chosen per atelier** (edit panel): the theme's colours (default), clear day, overcast,
+  sunset, night, or two colours of one's own (top and horizon), with a preview. Saved in the atelier
+  (`building.sky`), exported and imported with it. Requires wui-fleet-core `^0.3.8`.
+- **Double click on a machine** (its model, dot or bubble; not in edit mode): the camera goes close to it; again, back
+  to where it was. From one machine to another, the way back stays the view before the first one.
+- **The saved views are managed from their bar**, the way GitHub does a project's: the views for everyone then the user's own at the bottom of the
+  scene, "+" saving the current one (for me, for everyone: role `views`) and asking its name, and a menu on the selected view — rename,
+  default view, update, delete (confirmed). The selected view is filled, the others outlined. The list of views of the toolbar is gone; its button keeps the welcome atelier.
+- **A saved view keeps the filters** (tags and states) **and the display toggles** (roof, labels, alerts only, bubbles
+  on hover) and puts them back, for the viewer only: the atelier's own settings do not change. A view saved before leaves them as they are.
+- **A more compact navigation pad**: the fixed views are around the arrows, each on the side it looks from, as cube
+  icons with the face seen filled; the side view is now two, left and right.
+- **A click on the selected machine lets it go**: its outline and its detail card are removed (after 0.3 s: a double
+  click keeps it selected).
+- **The camera sent to a machine sees its front** (double click, machine panel): it follows the machine's rotation; it
+  always came from the same side of the workshop, so a turned machine was seen from behind.
+- **Baked ambient occlusion in the models**: GLB vertex colours (`COLOR_0`) are kept and shown; the Blender
+  workflow bakes the occlusion into them (docs/wui-machine-fleet-3d/blender/bake_ao.py).
+- **Screen-space ambient occlusion** (`SceneController.setAmbientOcclusion`), kept at hand and off by default.
+- **An atelier JSON import is saved**: it only replaced the scene, and the next opening came back to the stored
+  atelier unless another edit followed.
+
 ## 0.11.3 — unreleased
 
 Requires wui-app-security `^0.1.5`.

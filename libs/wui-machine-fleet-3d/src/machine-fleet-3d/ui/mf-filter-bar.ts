@@ -65,8 +65,8 @@ export class MfFilterBar extends LitElement {
           (d) => html`<ix-select
             mode="multiple"
             allow-clear
-            i18n-placeholder=${d.key}
-            title=${d.key}
+            i18n-placeholder=${d.label ?? d.key}
+            title=${d.label ?? d.key}
             .value=${this.filter[d.key] ?? []}
             @valueChange=${(e: IxValueEvent) => this.set(d.key, e.detail)}
           >

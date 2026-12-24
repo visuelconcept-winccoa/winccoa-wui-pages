@@ -3,8 +3,11 @@
 
 /**
  * 3D view of a single atelier: the Three.js scene plus the integrated config UI
- * (building dialog, per-machine dialog with DP bindings, state-mapping dialog,
+ * (edit panel, per-machine dialog with DP bindings, state-mapping dialog,
  * right drawer, detail card) and live datapoint binding.
+ *
+ * Two modes: the view is looked at (filters, display toggles, saved views, detail card), or edited — the « Edit »
+ * button reserves the atelier (edit lock, #402) and lays the tools and the panel (mf-edit-panel.ts) over the scene.
  *
  * Driven by an `Atelier` object passed in by the page shell. Edits update local
  * working copies and emit a debounced `wui:save` carrying the full atelier; a
@@ -53,6 +56,9 @@ import { livePlan, type DpTarget } from '../live-plan.js';
 import {
   MSG,
   confirmDeleteAtelierMsg,
+  confirmDeleteMachineMsg,
+  confirmDeleteSymbolsMsg,
+  confirmDeleteViewMsg,
   localize,
   localizeDir,
   lockHolderMsg,
@@ -64,24 +70,45 @@ import {
 } from '../i18n.js';
 import { AtelierEditLock, remoteChange, stamped, type LockHolder } from '../data/atelier-lock.js';
 import { uniqueName } from '../symbol-names.js';
+import { ClickSelect } from '../click-select.js';
 import { BUILDING_KIT_BASE } from '../scene/building-kit.js';
-import { SceneController } from '../scene/scene-controller.js';
+import { SceneController, type LayoutState } from '../scene/scene-controller.js';
+import type { EditTool, SymbolMoves } from '../scene/layout-tool.js';
+import type { ZoneStats } from '../scene/zone-labels.js';
+import { EditHistory, fromHistoryStep, historyStep } from '../layout/edit-history.js';
+import { newSymbol } from '../layout/footprint.js';
+import { gridStepOf, layoutGrid, overlapping, type LayoutGrid } from '../layout/geometry.js';
+import {
+  aligned,
+  arranged,
+  duplicated,
+  nudged,
+  patched,
+  placed,
+  standardised,
+  turned,
+  type Floor,
+  type SymbolPatches
+} from '../layout/layout-actions.js';
+import { ZONE_COLORS, movedZone, zoneFits, type ZoneBox } from '../layout/zone-edit.js';
+import { ZONE_DIMENSION, atelierZones, withZone, zoneOf } from '@visuelconcept-winccoa/wui-fleet-core/zones.js';
 import type { OtherSymbol, SymbolImport } from './mf-symbol-wizard.js';
 import { applyImport } from '../symbol-import.js';
 import {
-  loadDefaultPage,
+  loadEditPanel,
   loadUserViews,
-  saveDefaultPage,
+  parseViewDisplay,
+  saveEditPanel,
   saveUserViews,
+  type EditPanelPrefs,
   type UserAtelierViews
 } from '@visuelconcept-winccoa/wui-fleet-core/user-views.js';
 
-/** Viewpoints of the atelier, for everyone (role `edit`), or the user's own (#60). */
-type VpScope = 'public' | 'mine';
 import './mf-symbol-wizard.js';
 import { causesFor } from '@visuelconcept-winccoa/wui-fleet-core/stop-catalogs.js';
 import { liveState, refTargets, refValue, resolveMachine } from '@visuelconcept-winccoa/wui-fleet-core/state-eval.js';
 import {
+  DEFAULT_FLOOR_MARKS,
   DEFAULT_NAV_CORNER,
   DEFAULT_STATE_MAPPINGS,
   DEFAULT_TRS_THRESHOLDS,
@@ -95,9 +122,7 @@ import {
   mappingStates,
   MAX_DASHBOARD_LINKS,
   appLinkHref,
-  followMarkers,
   fleetStats,
-  nextMarkerNumber,
   isDisconnected,
   placeMachine,
   resolveConnected,
@@ -111,42 +136,54 @@ import {
   type BuildingConfig,
   type DashboardOption,
   type DisplayConfig,
+  type FloorMarks,
   type GlbResource,
   type Kpi,
   type Machine,
   type MachineDef,
-  type PlacementMarker,
+  type ModelAnimations,
+  type ModelBox,
+  type ModelBoxes,
+  type StateAnimation,
+  type ValueAnimation,
+  type ValueAnimations,
   type StateMapping,
   type StopCause,
   type StopCauseCatalog,
   type TrsThresholds,
-  type Viewpoint
+  type Viewpoint,
+  type Zone
 } from '../types.js';
 import {
   loadDisplayPrefs,
-  loadPersonalBubbles,
   loadViewPrefs,
   saveDisplayPrefs,
-  savePersonalBubble,
   saveViewPrefs,
   type AtelierDisplayPrefs
 } from '@visuelconcept-winccoa/wui-fleet-core/bubble-prefs.js';
-import type { BubblePatch } from '../scene/label-manager.js';
 import { currentUserName } from '@visuelconcept-winccoa/wui-fleet-core/fleet-settings-service.js';
 import { settingsCache } from '@visuelconcept-winccoa/wui-fleet-core/settings-cache.js';
 import {
   filterDimensions,
+  type FilterDimension,
   isFilterActive,
   loadFleetFilter,
   loadStateFilter,
   matchesFilter,
+  parseFleetFilter,
   pruneFilter,
   saveFleetFilter,
   saveStateFilter,
   type FleetFilter
 } from '@visuelconcept-winccoa/wui-fleet-core/filters.js';
 import './mf-ai-prompt.js';
-import './mf-building-dialog.js';
+import './mf-edit-panel.js';
+import type { EditCommand, ModelAnimationsInfo } from './mf-edit-panel.js';
+import type { LayoutAsk } from './mf-layout-panel.js';
+import type { ZonesAsk } from './mf-zones-panel.js';
+import { chosenAnimations, modelRef, withAnimation } from '../state-animations.js';
+import { readValueAnimations, valueAnimationsOf, withClipDp, withValueAnimation } from '../value-animations.js';
+import { readModelBoxes, withModelBox } from '../layout/model-box.js';
 import './mf-opening-dialog.js';
 import { OpeningReframe } from '../scene/opening-reframe.js';
 import {
@@ -160,8 +197,15 @@ import '@visuelconcept-winccoa/wui-kit/ui/wui-confirm-dialog.js';
 import './mf-reason-dialog.js';
 import './mf-graphics-catalog.js';
 import './mf-filter-bar.js';
+import './mf-view-tabs.js';
+import { viewPresetIcon } from './view-preset-icon.js';
+import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang-string.js';
+import type { ViewPreset } from '../scene/orbit-controller.js';
+import type { ViewRef, VpScope } from './mf-view-tabs.js';
 import './mf-machine-dashboard.js';
 import './mf-machine-dialog.js';
+// The datapoint fields of the edit panel (mf-value-animations.ts).
+import './mf-dp-field.js';
 import './mf-state-mapping-dialog.js';
 import './mf-trs-thresholds-dialog.js';
 
@@ -185,6 +229,15 @@ const VIEW_SAVE_DELAY_MS = 1200;
  * The 3D scene gets each value at once (and draws them at its own pace).
  */
 const LIVE_RENDER_MS = 200;
+/** A setting being changed (slider, name typed) is shown in the scene at most this often. */
+const SCENE_EDIT_MS = 80;
+/** What the edit panel takes of its side of the view besides its own width: its tabs and margins (px). */
+const EDIT_TABS_PX = 48;
+const NOTHING: ReadonlySet<string> = new Set();
+/** What an arrow key moves the selection by, Alt held or the grid off (m). */
+const FINE_STEP = 0.1;
+/** The settings that place a symbol: changed alone, its model is moved, not built again. */
+const PLACING = new Set(['x', 'y', 'z', 'rotationY', 'footprint', 'symbolScale', 'toPlace']);
 const ORBIT_STEP = 0.26;
 const TILT_STEP = 0.18;
 const ZOOM_IN = 0.85;
@@ -213,6 +266,18 @@ function downloadJson(data: unknown, filename: string): void {
 function dashboardLabel(name: Record<string, string | undefined> | undefined, id: number): string {
   const label = name ? Object.values(name).find((v) => v != null && v !== '') : undefined;
   return label ?? `Dashboard ${id}`;
+}
+
+/** The mapping that drives the most machines; none drives any: undefined (the dialog shows the first). */
+function mostUsedMapping(usage: Record<string, number>): string | undefined {
+  let best: string | undefined;
+  for (const [id, n] of Object.entries(usage)) if (best === undefined || n > usage[best]) best = id;
+  return best;
+}
+
+/** The symbols without what places them. */
+function withoutPlacing(machines: readonly MachineDef[]): MachineDef[] {
+  return machines.map((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !PLACING.has(k))) as unknown as MachineDef);
 }
 
 @customElement('mf-atelier-view')
@@ -258,7 +323,28 @@ export class MfAtelierView extends LitElement {
   @state() private userDisplay: AtelierDisplayPrefs = {};
   @state() private mappings: StateMapping[] = [];
   @state() private thresholds: TrsThresholds[] = [];
-  @state() private markers: PlacementMarker[] = [];
+  /** The atelier's zones, the step of its grid, and the zone selected in edit mode. */
+  @state() private zones: Zone[] = [];
+  @state() private gridStep = 1;
+  @state() private zoneId: string | null = null;
+  /**
+   * The selected zone as its size or corner was typed in the panel, over another one: drawn refused and shown in the
+   * fields, never saved. It holds only for the zones it was typed against (`of`): any change of them forgets it.
+   */
+  @state() private zoneDraft: { zone: Zone; of: readonly Zone[] } | null = null;
+  /** The edit tool, and whether it sets on the grid. */
+  @state() private tool: EditTool = 'select';
+  @state() private snap = true;
+  /** The symbols selected together in edit mode: `selectedId` among them, or none. */
+  @state() private selection: ReadonlySet<string> = NOTHING;
+  /** Why the last gesture was refused; gone with the next one. */
+  @state() private layoutNotice = '';
+  /** The changes of this edit session, to undo them. */
+  private readonly history = new EditHistory();
+  @state() private canUndo = false;
+  @state() private canRedo = false;
+  /** The camera before the plan the layout and zones tools open. */
+  private beforePlan: { pos: [number, number, number]; target: [number, number, number] } | null = null;
   /** The plant's machines an integration offers to add (MachineFleet3D_Catalog). */
   /** « Add a symbol › From the site »: the site's machines (#381), read when the wizard opens. */
   @state() private siteSymbols: SiteSymbols = { state: 'none' };
@@ -274,6 +360,8 @@ export class MfAtelierView extends LitElement {
   @state() private thresholdsOpen = false;
   /** Right machine-list drawer — hidden by default; shown on demand, as the viewer last left it in this atelier. */
   @state() private panelOpen = false;
+  /** The zones folded in the machine list (the viewer's settings, per atelier). */
+  @state() private listFolded: string[] = [];
   /** The viewer's last camera of this atelier has been put back (once, on load). */
   private lastViewRestored = false;
   /** The viewer has moved the camera since the atelier opened: a late-loaded last camera no longer applies. */
@@ -281,37 +369,57 @@ export class MfAtelierView extends LitElement {
   /** Pending save of the viewer's camera, once it has settled. */
   private viewSaveTimer = 0;
   @state() private selectedId: string | null = null;
+  /** The clicks on the machines in the scene: select, or let the selected one go. */
+  private readonly clickSelect = new ClickSelect((id) => (this.selectedId = id));
   /** Machine whose built-in dashboard overlay is open (null = closed). */
   @state() private dashboardMachineId: string | null = null;
   /** Scene camera mode: 3D (perspective) or 2D (orthographic plan). */
   @state() private cameraMode: '2d' | '3d' = '3d';
   @state() private editing: MachineDef | null = null;
+  /** The tab the symbol dialog opens on. */
+  private editingTab = 0;
+  /** The symbols whose deletion, asked in the edit mode, is to be confirmed. */
+  @state() private deleting: MachineDef[] = [];
+  /** What the GLB models play in each state. */
+  @state() private modelAnimations: ModelAnimations = {};
+  /** The animations of the GLB models that follow a value (position mode). */
+  @state() private valueAnimations: ValueAnimations = {};
+  /** The animation following a value set by hand on the selected symbol (edit panel), or null. */
+  @state() private tryingValue: { id: string; clip: string; progress: number } | null = null;
+  /** The box that counts of some GLB models (model-box.ts), by model reference. */
+  @state() private modelBoxes: ModelBoxes = {};
+  /** The animations of the selected symbol's model (edit mode), once read. */
+  @state() private modelClips: { ref: string; clips?: string[] } | null = null;
+  /** The animation being tried out on a machine, by the state it is for. */
+  @state() private trying: { id: string; state: string } | null = null;
+  /** The edit panel as the user left it (their settings). */
+  @state() private editPanel: EditPanelPrefs = loadEditPanel();
+  /** Settings changed in the panel, not shown in the scene yet: what to rebuild, by key. */
+  private readonly sceneEdits = new Map<string, () => void>();
+  private sceneEditTimer = 0;
   /** The "add a symbol" wizard (#67), and the other ateliers' symbols it offers. */
   @state() private wizardOpen = false;
   @state() private otherSymbols: OtherSymbol[] = [];
-  @state() private buildingOpen = false;
   /** The atelier's opening view dialog (#70). */
   @state() private openingOpen = false;
   /** Frame the opening view again on a resize while the camera is untouched (#72). */
   private readonly reframe = new OpeningReframe();
   private reframeFrame = 0;
   @state() private mappingOpen = false;
+  /** The mapping the state mappings dialog opens on. */
+  private mappingDialogId: string | undefined;
   @state() private atelierName = '';
-  @state() private renaming = false;
   @state() private confirmDeleteOpen = false;
   @state() private viewpoints: Viewpoint[] = [];
   @state() private defaultViewpointId = '';
   /** The user's own viewpoints of this atelier and their default (their user settings, #60). */
   @state() private myViews: UserAtelierViews = { viewpoints: [] };
-  /** The user's own default page is this atelier. */
-  @state() private myLanding = false;
+  /** In a display-only view without its navigation, the saved views. */
   @state() private viewpointsOpen = false;
-  @state() private renamingVpId: string | null = null;
-  /** The markers button (#379): placement markers shown — dragged, renamed, deleted, placed — or hidden. */
-  @state() private markersShown = false;
-  /** The pin being renamed / deleted, and where its editor opens (viewport px). */
-  @state() private pinEdit: { id: string; x: number; y: number; label: string } | null = null;
-  @state() private vpRenameValue = '';
+  /** The saved view selected last: its menu is offered. */
+  @state() private selectedVp: ViewRef | null = null;
+  /** The saved view whose deletion is to be confirmed. */
+  @state() private deletingVp: ViewRef | null = null;
   @state() private glbResources: GlbResource[] = [];
   @state() private billboardResources: GlbResource[] = [];
   @state() private resourcesOpen = false;
@@ -346,7 +454,7 @@ export class MfAtelierView extends LitElement {
   private refsWaitTimer = 0;
   /** This view's saves sent and not seen written yet (time sent): their writes are not someone else's (#402). */
   private ownWrites: number[] = [];
-  /** The viewer's settings (filters, bubbles, display toggles), read again on every login. */
+  /** The viewer's settings (filters, display toggles), read again on every login. */
   private settingsSub: Subscription | null = null;
   // One DP can drive several targets (e.g. the same DP bound to the state AND a
   // KPI of the same machine), so each key maps to a LIST of targets.
@@ -370,7 +478,7 @@ export class MfAtelierView extends LitElement {
   private sceneBuilt = false;
   /** This view's edit lock of the atelier (#402); null in a display-only view or without a backend. */
   private editLock: AtelierEditLock | null = null;
-  /** Someone else edits the atelier (#402): edit mode and markers are theirs. */
+  /** Someone else edits the atelier (#402): edit mode is theirs. */
   @state() private lockHolder: LockHolder | null = null;
   /** The revision of the atelier this view shows and saves on (#402). */
   private baseRevision = 0;
@@ -379,9 +487,13 @@ export class MfAtelierView extends LitElement {
   /** A passing word on editing together (#402): lock refused or lost, change not saved. */
   @state() private collabNotice = '';
   private atelierSub: Subscription | null = null;
+  /** Watches the shell's theme switch (applySkyTheme). */
+  private themeObserver: MutationObserver | null = null;
 
   override connectedCallback(): void {
     super.connectedCallback();
+    // On the window: after a click on the floor, nothing has the focus.
+    window.addEventListener('keydown', this.onEditKey, { capture: true });
     // Connected again after a disconnect (moved in the DOM): rebuild what disconnect released.
     if (this.sceneBuilt && !this.scene) this.setupScene();
     this.settingsSub = settingsCache.watch(['fleet-filter', 'fleet-ateliers', 'fleet-views'], () => this.restoreSettings());
@@ -389,6 +501,7 @@ export class MfAtelierView extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    window.removeEventListener('keydown', this.onEditKey, { capture: true });
     this.settingsSub?.unsubscribe();
     this.settingsSub = null;
     this.releaseScene();
@@ -401,12 +514,11 @@ export class MfAtelierView extends LitElement {
     if (!this.atelier) return;
     this.userDisplay = loadDisplayPrefs(this.atelier.id);
     this.myViews = loadUserViews(this.atelier.id);
-    this.myLanding = loadDefaultPage() === this.atelier.id;
     if (this.displayOnly) return;
+    this.editPanel = loadEditPanel();
     const view = loadViewPrefs(this.atelier.id);
     if (view.panel !== undefined) this.panelOpen = view.panel;
-    // Their own bubbles (#400), loaded after the scene opened.
-    this.scene?.setPersonalBubbles(loadPersonalBubbles(this.atelier.id), true);
+    this.listFolded = view.folded ?? [];
     // Loaded after the scene opened: their last camera, unless they have moved it since.
     if (!this.cameraMovedByUser) this.restoreLastView();
   }
@@ -419,11 +531,11 @@ export class MfAtelierView extends LitElement {
         ${this.renderCollab()}
         ${this.renderFilters()}
         <div class="stage">
-          <div class="viewport">
+          <div class="viewport ${this.inEdit ? `viewport--edit viewport--${this.tool}` : ''}">
             <canvas></canvas>
             <div class="overlay-layer"></div>
-            ${this.renderViewpoints()} ${this.renderPinEdit()} ${this.renderDetail()}
-            ${this.hideNav ? nothing : html`${this.renderNav()} ${this.renderViewBar()}`}
+            ${this.renderDetail()}
+            ${this.hideNav ? nothing : this.renderNav()} ${this.renderViewBar()} ${this.renderEditTools()}
           </div>
           ${this.renderPanel()}
         </div>
@@ -434,13 +546,7 @@ export class MfAtelierView extends LitElement {
 
   protected override willUpdate(changed: PropertyValues): void {
     // Edit grant revoked live (role assignment / canPublish) → drop out of edit mode.
-    if ((changed.has('canEdit') || changed.has('displayOnly')) && !this.editable && this.editMode) {
-      this.toggleEditMode();
-    }
-    // The markers are edited where shown (#379): hidden with the edit grant.
-    if ((changed.has('canEdit') || changed.has('displayOnly')) && !this.editable && this.markersShown) {
-      this.toggleMarkers();
-    }
+    if ((changed.has('canEdit') || changed.has('displayOnly')) && !this.editable && this.editMode) this.stopEditing();
     if (changed.has('atelier') && this.atelier && !this.loaded) {
       this.loaded = true;
       // Display only: the catalog is the host's, known before the first live value.
@@ -451,14 +557,25 @@ export class MfAtelierView extends LitElement {
       this.machines = structuredClone(this.atelier.machines);
       this.mappings = structuredClone(this.atelier.mappings);
       this.thresholds = structuredClone(this.atelier.trsThresholds ?? DEFAULT_TRS_THRESHOLDS);
-      this.markers = structuredClone(this.atelier.markers ?? []);
+      this.modelAnimations = structuredClone(this.atelier.modelAnimations ?? {});
+      this.valueAnimations = readValueAnimations(this.atelier.valueAnimations);
+      this.modelBoxes = readModelBoxes(this.atelier.modelBoxes);
+      this.zones = structuredClone(atelierZones(this.atelier));
+      this.gridStep = gridStepOf(this.atelier.gridStep);
       this.viewpoints = structuredClone(this.atelier.viewpoints ?? []);
       this.defaultViewpointId = this.atelier.defaultViewpointId ?? '';
       this.myViews = loadUserViews(this.atelier.id);
-      this.myLanding = loadDefaultPage() === this.atelier.id;
         this.userDisplay = loadDisplayPrefs(this.atelier.id);
-      if (!this.displayOnly) this.panelOpen = loadViewPrefs(this.atelier.id).panel ?? this.panelOpen;
+      if (!this.displayOnly) {
+        const view = loadViewPrefs(this.atelier.id);
+        this.panelOpen = view.panel ?? this.panelOpen;
+        this.listFolded = view.folded ?? [];
+      }
       this.baseRevision = this.atelier.revision ?? 0;
+    }
+    if (changed.has('selectedId')) {
+      if (this.selectedId === null) this.selection = NOTHING;
+      else if (!this.selection.has(this.selectedId)) this.selection = new Set([this.selectedId]);
     }
   }
 
@@ -475,18 +592,140 @@ export class MfAtelierView extends LitElement {
       }
       void this.loadAliAssets();
     }
-    if (changed.has('filter') || changed.has('stateFilter') || changed.has('machines')) {
+    this.scene?.setModelBoxes(this.modelBoxes);
+    this.scene?.setLayout(this.layoutState());
+    if (changed.has('machines') || changed.has('zones') || changed.has('mappings')) this.showZoneStats();
+    if (changed.has('filter') || changed.has('stateFilter') || changed.has('machines') || changed.has('zones')) {
       const out = this.filteredOutIds();
       this.scene?.setFilteredOut(out);
       // The card of a machine the filter leaves out closes with it.
       if (this.selectedId && out.has(this.selectedId)) this.selectedId = null;
     }
-    if (changed.has('userDisplay')) this.applyDisplay();
+    if (['userDisplay', 'tool', 'editMode'].some((k) => changed.has(k))) this.applyDisplay();
+    // The machine of the detail card is outlined in the scene (null: the card is closed).
+    this.scene?.setSelected(this.selectedId);
+    if (this.trying && (!this.inEdit || this.trying.id !== this.selectedId)) this.tryAnimation(null);
+    if (this.tryingValue && (!this.inEdit || this.tryingValue.id !== this.selectedId)) this.tryValue(null);
+    this.readModelClips();
+  }
+
+  /** The animations of the selected symbol's model, for the edit panel. */
+  private readModelClips(): void {
+    const machine = this.inEdit ? this.machines.find((m) => m.id === this.selectedId) : undefined;
+    const ref = machine && modelRef(machine);
+    if (ref === this.modelClips?.ref) return;
+    this.modelClips = ref ? { ref } : null;
+    if (!ref) return;
+    void this.scene?.animationsOf(ref)?.then((clips) => {
+      if (this.modelClips?.ref === ref) this.modelClips = { ref, clips };
+    });
+  }
+
+  /** The panel's table of animations by state; none without a GLB model. */
+  private animationsInfo(): ModelAnimationsInfo | undefined {
+    const machine = this.machines.find((m) => m.id === this.selectedId);
+    const model = this.modelClips;
+    if (!machine || !model?.clips) return undefined;
+    const mapping = this.mappingFor(machine);
+    const offline = { key: 'disconnected', label: DISCONNECTED_LABEL, color: stateColor(mapping, 'disconnected') };
+    const ranges = valueAnimationsOf(this.valueAnimations, model.ref);
+    return {
+      clips: model.clips,
+      states: [...mappingStates(mapping), offline],
+      chosen: chosenAnimations(this.modelAnimations, model.ref, mapping.id),
+      trying: this.trying?.state ?? null,
+      ranges,
+      clipDps: machine.clipDps ?? {},
+      clipValues: machine.clipValues ?? {},
+      tryingValue: this.tryingValue?.id === machine.id ? { clip: this.tryingValue.clip, progress: this.tryingValue.progress } : null
+    };
+  }
+
+  /** An animation of the selected symbol's model follows a value, with this range, or no longer (`undefined`). */
+  private onValueAnimation(clip: string, range: ValueAnimation | undefined): void {
+    const machine = this.machines.find((m) => m.id === this.selectedId);
+    const ref = machine && modelRef(machine);
+    if (!this.inEdit || !ref) return;
+    this.tryAnimation(null);
+    this.tryValue(null);
+    this.valueAnimations = withValueAnimation(this.valueAnimations, ref, clip, range);
+    this.applyValueAnimations();
+    this.showInScene('value-dps', () => this.resubscribeDps());
+    this.scheduleSave();
+  }
+
+  /** The datapoint the selected symbol reads for an animation following a value (`''`: none). */
+  private onClipDp(clip: string, dp: string): void {
+    const id = this.selectedId;
+    if (!this.inEdit || !id) return;
+    this.machines = this.machines.map((m) => {
+      if (m.id !== id) return m;
+      const next = { ...m, clipDps: withClipDp(m, clip, dp) };
+      if (!next.clipDps) delete next.clipDps;
+      return next;
+    });
+    // Typed a character at a time: followed once the typing pauses.
+    this.showInScene('value-dps', () => this.resubscribeDps());
+    this.scheduleSave();
+  }
+
+  /** Set an animation following a value on the selected symbol by hand (0..1), to see it; `null`: back to its value. */
+  private tryValue(at: { clip: string; progress: number } | null): void {
+    if (this.tryingValue && (!at || at.clip !== this.tryingValue.clip)) this.scene?.tryDrive(this.tryingValue.id, this.tryingValue.clip, null);
+    this.tryingValue = null;
+    if (!at || !this.selectedId) return;
+    this.tryingValue = { id: this.selectedId, ...at };
+    this.scene?.tryDrive(this.selectedId, at.clip, at.progress);
+  }
+
+  private applyValueAnimations(): void {
+    this.scene?.setValueAnimations((m) => valueAnimationsOf(this.valueAnimations, modelRef(m)));
+  }
+
+  private onAnimation(state: string, animation: StateAnimation | undefined): void {
+    const machine = this.machines.find((m) => m.id === this.selectedId);
+    const ref = machine && modelRef(machine);
+    if (!this.inEdit || !machine || !ref) return;
+    this.tryAnimation(null);
+    this.modelAnimations = withAnimation(this.modelAnimations, { ref, mappingId: this.mappingFor(machine).id, state }, animation);
+    this.applyStateAnimations();
+    this.scheduleSave();
+  }
+
+  /** The box of the selected symbol's GLB model, for every symbol showing it; `null` gives the model its own back. */
+  private onModelBox(box: ModelBox | null): void {
+    const machine = this.machines.find((m) => m.id === this.selectedId);
+    const ref = machine && modelRef(machine);
+    if (!this.inEdit || !ref) return;
+    this.modelBoxes = withModelBox(this.modelBoxes, ref, box);
+    this.scheduleSave();
+  }
+
+  /** Play the animation of a state on the selected machine, whatever its own state; `null` stops. */
+  private tryAnimation(state: string | null): void {
+    if (this.trying) this.scene?.tryAnimation(this.trying.id, null);
+    this.trying = null;
+    const animation = state === null ? undefined : this.animationsInfo()?.chosen[state];
+    if (state === null || !animation || !this.selectedId) return;
+    this.trying = { id: this.selectedId, state };
+    this.scene?.tryAnimation(this.selectedId, animation);
+  }
+
+  private applyStateAnimations(): void {
+    this.scene?.setStateAnimations((m, state) => {
+      const ref = modelRef(m);
+      return ref ? chosenAnimations(this.modelAnimations, ref, this.mappingFor(m).id)[state] : undefined;
+    });
   }
 
   /** Edit affordances: the combined grant, never in display-only mode. */
   private get editable(): boolean {
     return this.canEdit && !this.displayOnly;
+  }
+
+  /** The atelier is being edited: its lock is held, the tools and the panel are there. */
+  private get inEdit(): boolean {
+    return this.editMode && this.editable;
   }
 
   /** Public views and the welcome atelier for everyone: their own role (#278), never in display-only mode. */
@@ -495,6 +734,35 @@ export class MfAtelierView extends LitElement {
   }
 
   /** Create the WebGL scene, its observers and the live datapoint subscription. */
+  /**
+   * The sky and the fog of the scene in the iX theme's colours. WebGL cannot read a CSS variable: each
+   * token is resolved by the browser on a probe element (its computed colour).
+   */
+  private applySkyTheme(): void {
+    const scene = this.scene;
+    if (!scene) return;
+    const probe = document.createElement('span');
+    probe.hidden = true;
+    this.renderRoot.appendChild(probe);
+    const read = (token: string): string => {
+      probe.style.color = `var(${token})`;
+      return getComputedStyle(probe).color;
+    };
+    scene.setSkyTheme({
+      background: read('--theme-color-1'),
+      surface: read('--theme-color-2'),
+      info: read('--theme-color-info'),
+      warm: read('--theme-color-warning'),
+      text: read('--theme-color-std-text')
+    });
+    scene.setLayoutTheme({
+      primary: read('--theme-color-primary'),
+      alarm: read('--theme-color-alarm'),
+      text: read('--theme-color-std-text')
+    });
+    probe.remove();
+  }
+
   private setupScene(): void {
     if (this.contextReleased) {
       // A released canvas keeps its lost WebGL context: draw on a fresh one.
@@ -511,22 +779,30 @@ export class MfAtelierView extends LitElement {
     if (store) this.scene.setResourceResolver((ref) => store.readResourceDataUrl(ref));
     // The Blender building kit, when the web server serves it (else the procedural building).
     this.scene.setBuildingKit(BUILDING_KIT_BASE);
-    this.scene.setOnMachineMove((id, x, z) => this.onMachineMove(id, x, z));
-    this.scene.setOnMarkerMove((id, x, z) => this.onMarkerMove(id, x, z));
-    this.scene.setOnMarkerPick((id, sx, sy) => this.openPinEdit(id, sx, sy));
-    this.scene.setOnMarkerAdd((x, z) => this.addMarker(x, z));
-    this.scene.setOnBubbleEdit((id, patch, personal) => this.onBubbleEdit(id, patch, personal));
+    this.scene.setLayoutEvents({
+      onPick: (id, add) => this.onPick(id, add),
+      onArea: (ids) => this.selectSymbols(ids),
+      onMoved: (moves) => this.onSymbolsMoved(moves),
+      onZonePick: (id) => this.selectZone(id),
+      onZoneDrawn: (box) => this.addZone(box),
+      onZoneEdited: (zone, moves) => this.onZoneEdited(zone, moves),
+      onZoneRefused: () => (this.layoutNotice = localize(MSG.zones.refused)),
+      onZoneOpen: (id) => this.openZone(id)
+    });
     this.scene.setEditMode(this.editMode);
-    this.scene.setMarkersVisible(this.markersShown);
+    this.scene.setLayout(this.layoutState());
     this.scene.setOnRotate(this.onCameraRotate);
     this.scene.setOnUserMove(() => this.onUserMove());
     this.scene.setBuilding(this.building);
-    this.scene.setMarkers(this.markers);
     this.scene.setMachines(this.machines);
-    // Outside edit mode, the viewer's own bubbles (#400): moved and resized by them, for them.
-    this.scene.setPersonalBubbles(this.displayOnly ? {} : loadPersonalBubbles(this.atelier.id), !this.displayOnly);
     this.applyStateColors();
+    this.applySkyTheme();
+    this.themeObserver?.disconnect();
+    // The shell switches the iX theme (light/dark) on <html> or <body>: the sky follows.
+    this.themeObserver = new MutationObserver(() => this.applySkyTheme());
+    for (const el of [document.documentElement, document.body]) this.themeObserver.observe(el, { attributes: true });
     this.applyDisplay();
+    this.showZoneStats();
     this.scene.resize();
     this.scene.start();
     this.applyDefaultViewpoint();
@@ -551,6 +827,8 @@ export class MfAtelierView extends LitElement {
 
   /** Release everything setupScene created: timers, observers, live data, WebGL. */
   private releaseScene(): void {
+    this.themeObserver?.disconnect();
+    this.themeObserver = null;
     if (this.viewSaveTimer) {
       clearTimeout(this.viewSaveTimer);
       this.viewSaveTimer = 0;
@@ -558,6 +836,9 @@ export class MfAtelierView extends LitElement {
     }
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
+    clearTimeout(this.sceneEditTimer);
+    this.sceneEditTimer = 0;
+    this.sceneEdits.clear();
     clearTimeout(this.resubscribeTimer);
     this.resubscribeTimer = 0;
     clearTimeout(this.liveRenderTimer);
@@ -568,6 +849,7 @@ export class MfAtelierView extends LitElement {
     this.reframeFrame = 0;
     this.visibility?.disconnect();
     this.visibility = null;
+    this.clickSelect.cancel();
     this.stopLive();
     clearTimeout(this.pauseTimer);
     this.pauseTimer = 0;
@@ -615,24 +897,10 @@ export class MfAtelierView extends LitElement {
     return html`
       <div class="topbar">
         <ix-icon-button ghost icon="arrow-left" title=${localize(MSG.view.backToAteliers)} @click=${this.back}></ix-icon-button>
-        ${this.renaming
-          ? html`<ix-input
-                class="title-input"
-                .value=${this.atelierName}
-                @valueChange=${(e: CustomEvent<string>) => (this.atelierName = String(e.detail))}
-                @keydown=${this.onRenameKey}
-              ></ix-input>
-              <ix-icon-button ghost icon="check" title=${localize(MSG.view.confirm)} @click=${this.commitRename}></ix-icon-button>`
-          : html`<ix-typography class="title" format="h3">${this.atelierName || localize(MSG.view.atelier)}</ix-typography>
-              ${this.editable
-                ? html`<ix-icon-button ghost icon="pen" title=${localize(MSG.view.renameAtelier)} @click=${this.startRename}></ix-icon-button>`
-                : ''}`}
+        <ix-typography class="title" format="h3">${this.atelierName || localize(MSG.view.atelier)}</ix-typography>
         ${this.renderStats()}
         <span class="topbar-spacer"></span>
-        ${this.renderToolbar()}
-        ${this.editable
-          ? html`<ix-icon-button ghost icon="trashcan" title=${localize(MSG.view.deleteAtelier)} @click=${() => (this.confirmDeleteOpen = true)}></ix-icon-button>`
-          : ''}
+        ${this.renderToolbar()} ${this.renderEditButton()}
         ${this.roleAi ? html`<mf-ai-prompt></mf-ai-prompt>` : ''}
       </div>
     `;
@@ -644,19 +912,22 @@ export class MfAtelierView extends LitElement {
       <div class="toolbar">
         <ix-icon-button icon="undo" ghost title=${localize(MSG.view.resetView)} @click=${() => this.resetView()}></ix-icon-button>
         ${this.renderDisplayToggles()}
-        <ix-icon-button icon="screenshot" ghost title=${localize(MSG.view.viewpoints)} variant=${this.viewpointsOpen ? 'primary' : 'secondary'} @click=${() => (this.viewpointsOpen = !this.viewpointsOpen)}></ix-icon-button>
+        ${this.hideNav && this.viewpoints.length > 0
+          ? html`<ix-icon-button icon="screenshot" ghost title=${localize(MSG.view.viewpoints)} variant=${this.viewpointsOpen ? 'primary' : 'secondary'} @click=${() => (this.viewpointsOpen = !this.viewpointsOpen)}></ix-icon-button>`
+          : nothing}
         <ix-icon-button icon="app-menu" ghost title=${localize(MSG.view.machines)} variant=${this.panelOpen ? 'primary' : 'secondary'} @click=${() => this.togglePanel()}></ix-icon-button>
         ${this.renderFullscreenButton()}
       </div>
     `;
   }
 
-  /** Roof / labels / alerts-only toggles (saved with the atelier, except in display-only mode). */
+  /** Roof / zones toggles (saved with the atelier, except in display-only mode). */
   private renderDisplayToggles(): TemplateResult {
     return html`
       <ix-icon-button icon="home" ghost title=${localize(MSG.view.roof)} variant=${this.shownDisplay.roof ? 'primary' : 'secondary'} @click=${() => this.toggleDisplay('roof')}></ix-icon-button>
-      <ix-icon-button icon="label" ghost title=${localize(MSG.view.labels)} variant=${this.shownDisplay.labels ? 'primary' : 'secondary'} @click=${() => this.toggleDisplay('labels')}></ix-icon-button>
-      <ix-icon-button icon="warning" ghost title=${localize(MSG.view.alertsOnly)} variant=${this.shownDisplay.alertOnly ? 'primary' : 'secondary'} @click=${() => this.toggleDisplay('alertOnly')}></ix-icon-button>
+      ${this.zones.length > 0
+        ? html`<ix-icon-button icon="zone" ghost title=${localize(MSG.zones.toggle)} variant=${this.shownDisplay.zones ? 'primary' : 'secondary'} @click=${() => this.toggleDisplay('zones')}></ix-icon-button>`
+        : nothing}
     `;
   }
 
@@ -676,31 +947,147 @@ export class MfAtelierView extends LitElement {
     return html`
       <div class="toolbar">
         <ix-icon-button icon="undo" ghost title=${localize(MSG.view.resetView)} @click=${() => this.resetView()}></ix-icon-button>
-        ${this.editable
-          ? html`<ix-icon-button icon="move" ghost ?disabled=${this.lockHolder !== null && !this.editMode} title=${this.lockHolder ? lockHolderMsg(this.lockHolder.user, this.lockHolder.since) : localize(MSG.view.editMode)} variant=${this.editMode ? 'primary' : 'secondary'} @click=${this.toggleEditMode}></ix-icon-button>
-              <ix-icon-button icon="eye" ghost title=${localize(MSG.bubble.hoverMode)} variant=${this.display.bubblesOnHover ? 'primary' : 'secondary'} @click=${this.toggleBubblesOnHover}></ix-icon-button>
-              <ix-icon-button icon="location" ghost ?disabled=${this.lockHolder !== null && !this.markersShown} title=${this.lockHolder ? lockHolderMsg(this.lockHolder.user, this.lockHolder.since) : localize(MSG.markers.toggle)} variant=${this.markersShown ? 'primary' : 'secondary'} @click=${this.toggleMarkers}></ix-icon-button>`
-          : ''}
         ${this.renderDisplayToggles()}
-        <ix-icon-button icon="screenshot" ghost title=${localize(MSG.view.viewpoints)} variant=${this.viewpointsOpen ? 'primary' : 'secondary'} @click=${() => (this.viewpointsOpen = !this.viewpointsOpen)}></ix-icon-button>
-        <ix-icon-button icon="box-open" ghost title=${localize(MSG.view.graphicsCatalogGlb)} @click=${() => (this.resourcesOpen = true)}></ix-icon-button>
-        <ix-icon-button icon="building1" ghost title=${localize(MSG.view.configureBuilding)} @click=${() => (this.buildingOpen = true)}></ix-icon-button>
-        <ix-icon-button icon="home" ghost title=${localize(MSG.opening.atelierButton)} @click=${() => (this.openingOpen = true)}></ix-icon-button>
-        <ix-icon-button icon="configuration" ghost title=${localize(MSG.view.stateMappings)} @click=${() => (this.mappingOpen = true)}></ix-icon-button>
         ${this.editable
-          ? html`<ix-icon-button icon="download" ghost title=${localize(MSG.view.importAtelier)} @click=${this.triggerImport}></ix-icon-button>`
-          : ''}
-        <ix-icon-button icon="upload" ghost title=${localize(MSG.view.exportAtelier)} @click=${this.exportAtelier}></ix-icon-button>
+          ? nothing
+          : html`<ix-icon-button icon="upload" ghost title=${localize(MSG.view.exportAtelier)} @click=${this.exportAtelier}></ix-icon-button>`}
         <ix-icon-button icon="app-menu" ghost title=${localize(MSG.view.machines)} variant=${this.panelOpen ? 'primary' : 'secondary'} @click=${() => this.togglePanel()}></ix-icon-button>
         ${this.renderFullscreenButton()}
       </div>
-      <input
-        type="file"
-        accept="application/json,.json"
-        class="import-input"
-        @change=${this.onImportFile}
-      />
     `;
+  }
+
+  /** Into the edit mode and, at the same place, out of it. */
+  private renderEditButton(): TemplateResult | typeof nothing {
+    if (!this.editable) return nothing;
+    if (this.editMode) return this.renderDoneButton();
+    const holder = this.lockHolder;
+    return html`<ix-button
+      class="edit-btn"
+      icon="pen"
+      ?disabled=${holder !== null}
+      title=${holder ? lockHolderMsg(holder.user, holder.since) : localize(MSG.edit.startHint)}
+      @click=${() => this.startEditing()}
+    >${localize(MSG.edit.start)}</ix-button>`;
+  }
+
+  private renderDoneButton(): TemplateResult {
+    return html`<ix-button class="edit-btn" icon="check" title=${this.editStatus} @click=${() => this.stopEditing()}
+      >${localize(MSG.edit.done)}</ix-button
+    >`;
+  }
+
+  /** What the edit mode means for the user's changes and for the others. */
+  private get editStatus(): string {
+    const saved = localize(MSG.edit.autoSave);
+    return this.editLock?.held ? `${localize(MSG.edit.reserved)} ${saved}` : saved;
+  }
+
+  /**
+   * Edit mode: a frame around the scene, the tools on one side, the panel on the other. All laid over the scene: its
+   * size does not change, and nothing already there moves (the panel is the one that keeps clear of it).
+   */
+  private renderEditTools(): TemplateResult | typeof nothing {
+    if (!this.inEdit) return nothing;
+    const side = this.editPanel.side === 'right' ? 'left' : 'right';
+    // Where the navigation pad is in that top corner, the tools go to the bottom one.
+    const corner = this.hideNav ? '' : (this.building.navCorner ?? DEFAULT_NAV_CORNER);
+    const low = corner === `top-${side}`;
+    const nav = ['top', 'bottom'].find((edge) => corner === `${edge}-${this.editPanel.side}`);
+    const tool = (icon: string, title: MultiLangString, active: boolean, run: () => void, disabled = false): TemplateResult =>
+      html`<ix-icon-button ghost icon=${icon} ?disabled=${disabled} title=${localize(title)} aria-label=${localize(title)} variant=${active ? 'primary' : 'secondary'} @click=${run}></ix-icon-button>`;
+    const symbol = this.machines.find((m) => m.id === this.selectedId) ?? null;
+    const rect = symbol && this.scene?.rectOf(symbol);
+    return html`
+      <div class="tools tools--${side} ${low ? 'tools--low' : ''}" style="--edit-panel: ${EDIT_TABS_PX + this.editPanel.width}px">
+        <div class="palette" role="toolbar" aria-orientation="vertical" aria-label=${localize(MSG.edit.tools)}>
+          ${tool('mouse-select', MSG.edit.toolSelect, this.tool === 'select', () => this.useTool('select'))}
+          ${tool('grid-pen', MSG.layout.tab, this.tool === 'layout', () => this.useTool('layout'))}
+          ${tool('zone', MSG.zones.tab, this.tool === 'zones', () => this.useTool('zones'))}
+          ${tool('plus', MSG.configPanel.addMachine, false, () => void this.openWizard())}
+          <span class="palette__gap"></span>
+          ${tool('undo', MSG.layout.undo, false, () => this.undo(), !this.canUndo)}
+          ${tool('redo', MSG.layout.redo, false, () => this.redo(), !this.canRedo)}
+        </div>
+        <div class="edit-status">
+          <span class="edit-badge" role="status" title=${this.editStatus}><ix-icon name="pen" size="16"></ix-icon>${localizeDir(MSG.edit.mode)}</span>
+          ${this.hideToolbar ? this.renderDoneButton() : nothing}
+          ${this.layoutNotice
+            ? html`<span class="tool-hint tool-hint--refused" role="alert">${this.layoutNotice}</span>`
+            : html`<span class="tool-hint">${localizeDir({ select: MSG.edit.selectHint, layout: MSG.layout.toolHint, zones: MSG.zones.toolHint }[this.tool])}</span>`}
+        </div>
+      </div>
+      <mf-edit-panel
+        class="edit-panel edit-panel--${this.editPanel.side} ${nav ? `edit-panel--nav-${nav}` : ''}"
+        .prefs=${this.editPanel}
+        .atelierName=${this.atelierName}
+        .building=${this.building}
+        .machine=${symbol}
+        .animations=${this.animationsInfo()}
+        .machines=${this.machines}
+        .mappings=${this.mappings}
+        .glbResources=${this.glbResources}
+        .billboardResources=${this.billboardResources}
+        .floorMarks=${this.display.floorMarks ?? DEFAULT_FLOOR_MARKS}
+        .floorCurtain=${this.display.floorCurtain !== false}
+        .zones=${this.zones}
+        .zoneId=${this.zoneId}
+        .zoneDraft=${this.typedZone()}
+        .standardSize=${symbol ? (this.scene?.standardOf(symbol.id) ?? null) : null}
+        .modelBox=${symbol ? (this.scene?.modelBoxOf(symbol.id) ?? null) : null}
+        .size=${rect ? [rect.w, rect.d] : null}
+        .gridStep=${this.gridStep}
+        .snap=${this.snap}
+        .selectedCount=${this.selection.size}
+        .overlaps=${this.tool === 'layout' ? this.overlapCount() : 0}
+        @wui:panel=${(e: CustomEvent<{ prefs: EditPanelPrefs; done: boolean }>) => this.onPanelTab(e.detail.prefs, e.detail.done)}
+        @wui:layout=${(e: CustomEvent<LayoutAsk>) => this.onLayoutAsk(e.detail)}
+        @wui:zones=${(e: CustomEvent<ZonesAsk>) => this.onZonesAsk(e.detail)}
+        @wui:rename=${(e: CustomEvent<string>) => this.onRename(e.detail)}
+        @wui:building=${(e: CustomEvent<Partial<BuildingConfig>>) => this.onBuilding(e.detail)}
+        @wui:symbol-patch=${(e: CustomEvent<Partial<MachineDef>>) => this.onSymbolPatch(e.detail)}
+        @wui:animation=${(e: CustomEvent<{ state: string; animation?: StateAnimation }>) => this.onAnimation(e.detail.state, e.detail.animation)}
+        @wui:try=${(e: CustomEvent<string | null>) => this.tryAnimation(e.detail)}
+        @wui:value-animation=${(e: CustomEvent<{ clip: string; range?: ValueAnimation }>) => this.onValueAnimation(e.detail.clip, e.detail.range)}
+        @wui:clip-dp=${(e: CustomEvent<{ clip: string; dp: string }>) => this.onClipDp(e.detail.clip, e.detail.dp)}
+        @wui:try-value=${(e: CustomEvent<{ clip: string; progress: number } | null>) => this.tryValue(e.detail)}
+        @wui:model-box=${(e: CustomEvent<ModelBox | null>) => this.onModelBox(e.detail)}
+        @wui:symbol-dialog=${(e: CustomEvent<number>) => this.selectedId && this.onEdit(this.selectedId, e.detail)}
+        @wui:command=${(e: CustomEvent<EditCommand>) => this.onEditCommand(e.detail)}
+        @wui:floor-marks=${(e: CustomEvent<FloorMarks>) => this.setFloorMarks(e.detail)}
+        @wui:floor-curtain=${(e: CustomEvent<boolean>) => this.setFloorCurtain(e.detail)}
+      ></mf-edit-panel>
+    `;
+  }
+
+  private onEditPanel(prefs: EditPanelPrefs, done: boolean): void {
+    this.editPanel = prefs;
+    if (done) saveEditPanel(prefs);
+  }
+
+  private onEditCommand(command: EditCommand): void {
+    switch (command) {
+      case 'opening':
+        this.openingOpen = true;
+        break;
+      case 'mappings':
+        this.openMappings(this.selectedMachineMapping() ?? mostUsedMapping(this.mappingUsage()));
+        break;
+      case 'catalog':
+        this.resourcesOpen = true;
+        break;
+      case 'import':
+        this.triggerImport();
+        break;
+      case 'export':
+        this.exportAtelier();
+        break;
+      case 'delete-atelier':
+        this.confirmDeleteOpen = true;
+        break;
+      default:
+        this.deleting = this.machines.filter((m) => m.id === this.selectedId);
+    }
   }
 
   // eslint-disable-next-line max-lines-per-function -- compact navigation pad markup
@@ -709,25 +1096,18 @@ export class MfAtelierView extends LitElement {
     return html`
       <div class="nav nav--${corner}">
         <div class="nav-pad">
-          <span></span>
-          <ix-icon-button ghost icon="chevron-up" title=${localize(MSG.view.tiltUp)} @click=${() => this.scene?.orbitBy(0, -TILT_STEP)}></ix-icon-button>
-          <span></span>
-          <ix-icon-button ghost icon="chevron-left" title=${localize(MSG.view.rotateLeft)} @click=${() => this.scene?.orbitBy(-ORBIT_STEP, 0)}></ix-icon-button>
-          <ix-icon-button ghost icon="home" title=${localize(MSG.view.defaultView)} @click=${() => this.goHomeByUser()}></ix-icon-button>
-          <ix-icon-button ghost icon="chevron-right" title=${localize(MSG.view.rotateRight)} @click=${() => this.scene?.orbitBy(ORBIT_STEP, 0)}></ix-icon-button>
-          <span></span>
-          <ix-icon-button ghost icon="chevron-down" title=${localize(MSG.view.tiltDown)} @click=${() => this.scene?.orbitBy(0, TILT_STEP)}></ix-icon-button>
-          <span></span>
+          ${this.renderPreset('top', MSG.view.presetTop)}
+          <ix-icon-button class="pad-up" ghost icon="chevron-up" title=${localize(MSG.view.tiltUp)} @click=${() => this.scene?.orbitBy(0, -TILT_STEP)}></ix-icon-button>
+          <ix-icon-button class="pad-left" ghost icon="chevron-left" title=${localize(MSG.view.rotateLeft)} @click=${() => this.scene?.orbitBy(-ORBIT_STEP, 0)}></ix-icon-button>
+          <ix-icon-button class="pad-home" ghost icon="home" title=${localize(MSG.view.defaultView)} @click=${() => this.goHomeByUser()}></ix-icon-button>
+          <ix-icon-button class="pad-right" ghost icon="chevron-right" title=${localize(MSG.view.rotateRight)} @click=${() => this.scene?.orbitBy(ORBIT_STEP, 0)}></ix-icon-button>
+          <ix-icon-button class="pad-down" ghost icon="chevron-down" title=${localize(MSG.view.tiltDown)} @click=${() => this.scene?.orbitBy(0, TILT_STEP)}></ix-icon-button>
+          ${this.renderPreset('left', MSG.view.presetLeft)} ${this.renderPreset('right', MSG.view.presetRight)}
+          ${this.renderPreset('iso', MSG.view.presetIso)} ${this.renderPreset('front', MSG.view.presetFront)}
         </div>
         <div class="nav-zoom">
           <ix-icon-button ghost icon="zoom-in" title=${localize(MSG.view.zoomIn)} @click=${() => this.scene?.zoomBy(ZOOM_IN)}></ix-icon-button>
           <ix-icon-button ghost icon="zoom-out" title=${localize(MSG.view.zoomOut)} @click=${() => this.scene?.zoomBy(ZOOM_OUT)}></ix-icon-button>
-        </div>
-        <div class="nav-views">
-          <ix-button outline @click=${() => this.applyPreset('top')}>${localizeDir(MSG.view.presetTop)}</ix-button>
-          <ix-button outline @click=${() => this.applyPreset('front')}>${localizeDir(MSG.view.presetFront)}</ix-button>
-          <ix-button outline @click=${() => this.applyPreset('side')}>${localizeDir(MSG.view.presetSide)}</ix-button>
-          <ix-button outline @click=${() => this.applyPreset('iso')}>${localizeDir(MSG.view.presetIso)}</ix-button>
         </div>
         <div class="mode-toggle" role="group" title=${localize(MSG.view.cameraModeToggle)}>
           <button
@@ -743,6 +1123,14 @@ export class MfAtelierView extends LitElement {
         </div>
       </div>
     `;
+  }
+
+  /** A fixed view, on the side of the pad it looks from. */
+  private renderPreset(preset: ViewPreset, title: MultiLangString): TemplateResult {
+    const text = localize(title);
+    return html`<button type="button" class="view-btn view-btn--${preset}" title=${text} aria-label=${text} @click=${() => this.applyPreset(preset)}>
+      ${viewPresetIcon(preset)}
+    </button>`;
   }
 
   /** Flip the active camera type without changing the viewpoint. */
@@ -769,14 +1157,14 @@ export class MfAtelierView extends LitElement {
   };
 
   /** Camera-preset button: changing to a non-top angle leaves 2D for 3D first. */
-  private applyPreset(preset: 'top' | 'front' | 'side' | 'iso'): void {
+  private applyPreset(preset: ViewPreset): void {
     if (this.cameraMode === '2d' && preset !== 'top') this.switchCamera('3d');
     this.scene?.setView(preset);
   }
 
   /** The filter bar over this atelier's machines (filter pruned to what still exists), plus their state. */
   private renderFilters(): TemplateResult {
-    const dims = filterDimensions(this.machines);
+    const dims = this.filterDims();
     const states = this.stateValues();
     if (dims.length === 0 && states.length === 0) return html``;
     const stateDim = localize(MSG.view.filterState);
@@ -820,112 +1208,67 @@ export class MfAtelierView extends LitElement {
     return out;
   }
 
-  /** Ids of the machines the filter leaves out (tags, then state). */
+  /** The filter dimensions of this atelier: its zones first, then the tags of its machines. */
+  private filterDims(): FilterDimension[] {
+    const dims = filterDimensions(this.zoned()).map((d) => (d.key === ZONE_DIMENSION ? { ...d, label: localize(MSG.zones.filter) } : d));
+    return dims.sort((a, b) => Number(b.key === ZONE_DIMENSION) - Number(a.key === ZONE_DIMENSION));
+  }
+
+  /** The machines as the filters see them: with their zone. */
+  private zoned(): MachineDef[] {
+    return this.zones.length === 0 ? this.machines : this.machines.map((m) => withZone(m, this.zones));
+  }
+
+  /** Ids of the machines the filter leaves out (zone and tags, then state). */
   private filteredOutIds(): Set<string> {
-    const filter = pruneFilter(this.filter, filterDimensions(this.machines));
+    const filter = pruneFilter(this.filter, this.filterDims());
     const byState = this.stateFilter.length > 0;
     if (!isFilterActive(filter) && !byState) return new Set();
     return new Set(
-      this.machines
+      this.zoned()
         .filter((m) => !matchesFilter(m, filter) || (byState && !this.stateFilter.includes(m.state)))
         .map((m) => m.id)
     );
   }
 
-  /** Always-on bottom bar of ghost buttons to jump between saved camera views. */
-
+  /** The saved views, at the bottom of the scene (mf-view-tabs.ts). */
   private renderViewBar(): TemplateResult {
-    if (this.viewpoints.length === 0) return html``;
+    // Without the navigation, a display-only view still opens them from its toolbar.
+    if (this.hideNav && !(this.displayOnly && this.viewpointsOpen)) return html``;
+    if (this.displayOnly && this.viewpoints.length === 0) return html``;
     return html`
-      <div class="viewbar">
-        <ix-icon class="viewbar-icon" name="eye"></ix-icon>
-        ${this.viewpoints.map(
-          (vp) => html`<ix-button
-            class="viewbar-btn"
-            ghost
-            @click=${() => this.applyViewpoint(vp)}
-          >${vp.name}</ix-button>`
-        )}
-      </div>
+      <mf-view-tabs
+        class="viewbar"
+        .publicViews=${this.viewpoints}
+        .myViews=${this.displayOnly ? [] : this.myViews.viewpoints}
+        .publicDefault=${this.defaultViewpointId}
+        .myDefault=${this.myViews.defaultViewpointId ?? ''}
+        .selected=${this.selectedVp}
+        .canPublic=${this.publicViewsWritable}
+        .canMine=${!this.displayOnly}
+        @wui:view-select=${(e: CustomEvent<ViewRef>) => this.selectViewpoint(e.detail)}
+        @wui:view-save=${(e: CustomEvent<{ scope: VpScope }>) => this.saveViewpoint(e.detail.scope)}
+        @wui:view-rename=${(e: CustomEvent<ViewRef & { name: string }>) => this.renameViewpoint(e.detail)}
+        @wui:view-default=${(e: CustomEvent<ViewRef>) => this.setDefaultViewpoint(e.detail.id, e.detail.scope)}
+        @wui:view-update=${(e: CustomEvent<ViewRef>) => this.updateViewpoint(e.detail.id, e.detail.scope)}
+        @wui:view-delete=${(e: CustomEvent<ViewRef>) => (this.deletingVp = e.detail)}
+      ></mf-view-tabs>
     `;
   }
 
-  /** Public viewpoints (the atelier's, role `edit`) and the user's own (#60), with the default pages. */
-  private renderViewpoints(): TemplateResult {
-    if (!this.viewpointsOpen) return html``;
-    return html`
-      <div class="viewpoints">
-        ${this.renderVpGroup('public')} ${this.displayOnly ? '' : this.renderVpGroup('mine')}
-        ${this.displayOnly
-          ? ''
-          : html`<div class="vp-pages">
-              <label>
-                <input type="checkbox" .checked=${this.myLanding} @change=${(e: Event) => this.setMyLanding((e.target as HTMLInputElement).checked)} />
-                ${localizeDir(MSG.view.myLanding)}
-              </label>
-              ${this.publicViewsWritable
-                ? html`<label>
-                    <input type="checkbox" .checked=${this.atelier.landing === true} @change=${(e: Event) => this.setPublicLanding((e.target as HTMLInputElement).checked)} />
-                    ${localizeDir(MSG.view.publicLanding)}
-                  </label>`
-                : ''}
-            </div>`}
-      </div>
-    `;
-  }
-
-  private renderVpGroup(scope: VpScope): TemplateResult {
-    const list = this.vpList(scope);
-    const canWrite = scope === 'mine' || this.publicViewsWritable;
-    return html`
-      <div class="vp-head">
-        <span>${localizeDir(scope === 'public' ? MSG.view.publicViews : MSG.view.myViews)}</span>
-        ${canWrite
-          ? html`<ix-button variant="secondary" @click=${() => this.saveViewpoint(scope)}>
-              <ix-icon name="plus" slot="icon"></ix-icon>${localizeDir(MSG.view.saveView)}
-            </ix-button>`
-          : ''}
-      </div>
-      ${list.length === 0
-        ? html`<div class="muted">${localizeDir(MSG.view.noViewpoints)}</div>`
-        : html`<div class="vp-list">${list.map((vp) => this.renderViewpointRow(vp, scope))}</div>`}
-    `;
-  }
-
-  private renderViewpointRow(vp: Viewpoint, scope: VpScope): TemplateResult {
-    const canWrite = scope === 'mine' || this.publicViewsWritable;
-    if (this.renamingVpId === vp.id) {
-      return html`<div class="vp-row">
-        <ix-input
-          class="vp-input"
-          .value=${this.vpRenameValue}
-          @valueChange=${(e: CustomEvent<string>) => (this.vpRenameValue = String(e.detail))}
-          @keydown=${(e: KeyboardEvent) => this.onVpRenameKey(e, vp, scope)}
-        ></ix-input>
-        <ix-icon-button ghost size="16" icon="check" title=${localize(MSG.view.confirm)} @click=${() => this.commitVpRename(vp, scope)}></ix-icon-button>
-      </div>`;
-    }
-    const isDefault = vp.id === this.vpDefaultId(scope);
-    return html`<div class="vp-row">
-      <span class="vp-name" title=${localize(MSG.view.goToView)} @click=${() => this.applyViewpoint(vp)}>
-        ${vp.name}${vp.mode === '2d' ? ' (2D)' : ''}${isDefault ? html`<ix-icon class="vp-default-badge" name="star-filled" size="12"></ix-icon>` : ''}
-      </span>
-      ${canWrite
-        ? html`<ix-icon-button
-              ghost
-              size="16"
-              icon=${isDefault ? 'star-filled' : 'star'}
-              variant=${isDefault ? 'primary' : 'secondary'}
-              title=${isDefault
-                ? localize(MSG.view.defaultViewpointOn)
-                : localize(MSG.view.defaultViewpointOff)}
-              @click=${() => this.setDefaultViewpoint(vp.id, scope)}
-            ></ix-icon-button>
-            <ix-icon-button ghost size="16" icon="refresh" title=${localize(MSG.view.refreshFromCamera)} @click=${() => this.updateViewpoint(vp.id, scope)}></ix-icon-button>
-            <ix-icon-button ghost size="16" icon="pen" title=${localize(MSG.view.rename)} @click=${() => this.startVpRename(vp)}></ix-icon-button>
-            <ix-icon-button ghost size="16" icon="trashcan" title=${localize(MSG.view.delete)} @click=${() => this.deleteViewpoint(vp.id, scope)}></ix-icon-button>`
-        : ''}
-    </div>`;
+  private renderVpDelete(): TemplateResult | typeof nothing {
+    const ref = this.deletingVp;
+    const vp = ref && this.vpList(ref.scope).find((v) => v.id === ref.id);
+    if (!ref || !vp) return nothing;
+    return html`<wui-confirm-dialog
+      heading=${localize(MSG.view.deleteViewHeading)}
+      message=${confirmDeleteViewMsg(vp.name, ref.scope === 'public')}
+      @wui:confirm=${() => {
+        this.deletingVp = null;
+        this.deleteViewpoint(ref.id, ref.scope);
+      }}
+      @wui:cancel=${() => (this.deletingVp = null)}
+    ></wui-confirm-dialog>`;
   }
 
   private renderPanel(): TemplateResult {
@@ -935,20 +1278,26 @@ export class MfAtelierView extends LitElement {
         <mf-config-panel
           .machines=${this.machines}
           .states=${atelierStates(this.mappings.length ? this.mappings : DEFAULT_STATE_MAPPINGS)}
-          .canEdit=${this.editable}
+          .mappings=${this.mappings}
+          .zones=${this.zones}
+          .folded=${this.listFolded}
+          .canEdit=${this.inEdit}
           ?list-only=${this.displayOnly}
           @wui:focus=${(e: CustomEvent<{ id: string }>) => this.onFocus(e.detail.id)}
           @wui:edit=${(e: CustomEvent<{ id: string }>) => this.onEdit(e.detail.id)}
           @wui:delete=${(e: CustomEvent<{ id: string }>) => this.onDelete(e.detail.id)}
           @wui:show=${(e: CustomEvent<{ id: string }>) => this.onShowMachine(e.detail.id)}
           @wui:add=${() => this.openWizard()}
+          @wui:fold=${(e: CustomEvent<{ folded: string[] }>) => this.onListFold(e.detail.folded)}
+          @wui:zone=${(e: CustomEvent<{ id: string }>) => this.openZone(e.detail.id)}
         ></mf-config-panel>
       </div>
     `;
   }
 
   private renderDetail(): TemplateResult {
-    if (!this.selectedId) return html``;
+    // While the atelier is edited, the selected symbol is in the panel.
+    if (!this.selectedId || this.inEdit) return html``;
     const m = this.scene?.getMachine(this.selectedId);
     if (!m) return html``;
     const offline = isDisconnected(m);
@@ -962,7 +1311,7 @@ export class MfAtelierView extends LitElement {
           <ix-chip outline>${m.loc ?? machineTypeLabel(m.type)}</ix-chip>
           ${this.displayOnly
             ? nothing
-            : html`<ix-icon-button ghost icon=${this.editable ? 'pen' : 'eye'} title=${this.editable ? localize(MSG.view.edit) : localize(MSG.view.viewOnly)} @click=${() => this.onEdit(m.id)}></ix-icon-button>`}
+            : html`<ix-icon-button ghost icon=${this.editable ? 'pen' : 'eye'} title=${this.editable ? localize(MSG.view.edit) : localize(MSG.view.viewOnly)} ?disabled=${this.editable && this.lockHolder !== null} @click=${() => (this.editable ? this.startEditing() : this.onEdit(m.id))}></ix-icon-button>`}
           <ix-icon-button ghost icon="close" title=${localize(MSG.view.close)} @click=${() => (this.selectedId = null)}></ix-icon-button>
         </div>
         ${offline
@@ -1092,20 +1441,26 @@ export class MfAtelierView extends LitElement {
 
   private renderDialogs(): TemplateResult {
     return html`
-      ${this.buildingOpen
-        ? html`<mf-building-dialog
-            .building=${this.building}
-            .canEdit=${this.editable}
-            @wui:apply=${(e: CustomEvent<{ building: BuildingConfig }>) => this.onBuilding(e.detail.building)}
-            @wui:close=${() => (this.buildingOpen = false)}
-          ></mf-building-dialog>`
-        : ''}
+      ${this.inEdit
+        ? html`<input type="file" accept="application/json,.json" class="import-input" @change=${this.onImportFile} />`
+        : nothing}
+      ${this.deleting.length > 0
+        ? html`<wui-confirm-dialog
+            heading=${localize(MSG.configPanel.deleteMachineHeading)}
+            message=${this.deleting.length === 1 ? confirmDeleteMachineMsg(this.deleting[0].name) : confirmDeleteSymbolsMsg(this.deleting.length)}
+            @wui:confirm=${() => {
+              this.deleteSymbols(new Set(this.deleting.map((m) => m.id)));
+              this.deleting = [];
+            }}
+            @wui:cancel=${() => (this.deleting = [])}
+          ></wui-confirm-dialog>`
+        : nothing}
       ${this.openingOpen
         ? html`<mf-opening-dialog
             .opening=${this.atelier.opening ?? {}}
             .moduleView=${this.moduleSettings.openingView}
             .preview=${{ name: this.atelierName || this.atelier.name, length: this.building.length, width: this.building.width, symbols: this.scene?.previewSymbols() ?? [] }}
-            .canEdit=${this.editable}
+            .canEdit=${this.inEdit}
             @wui:apply=${(e: CustomEvent<{ opening: AtelierOpening }>) => this.onOpening(e.detail.opening)}
             @wui:close=${() => (this.openingOpen = false)}
           ></mf-opening-dialog>`
@@ -1128,8 +1483,8 @@ export class MfAtelierView extends LitElement {
       ${this.editing
         ? html`<mf-machine-dialog
             .machine=${this.editing}
+            .startTab=${this.editingTab}
             .siblings=${this.machines}
-            .markers=${this.markers}
             .store=${this.store}
             .mappings=${this.mappings}
             .thresholds=${this.thresholds}
@@ -1137,10 +1492,10 @@ export class MfAtelierView extends LitElement {
             .billboardResources=${this.billboardResources}
             .dashboards=${this.dashboards}
             .aliAssets=${this.aliAssets}
-            .canEdit=${this.editable}
+            .canEdit=${this.inEdit}
             .api=${this.api}
             @wui:apply=${(e: CustomEvent<{ machine: MachineDef }>) => this.onMachineApply(e.detail.machine)}
-            @wui:mapping=${() => (this.mappingOpen = true)}
+            @wui:mapping=${(e: CustomEvent<{ id?: string }>) => this.openMappings(e.detail?.id)}
             @wui:thresholds=${() => (this.thresholdsOpen = true)}
             @wui:resources=${() => (this.resourcesOpen = true)}
             @wui:dashboardcreate=${(e: CustomEvent<{ machine: MachineDef }>) => this.onDashboardCreate(e.detail.machine)}
@@ -1151,7 +1506,9 @@ export class MfAtelierView extends LitElement {
       ${this.mappingOpen
         ? html`<mf-state-mapping-dialog
             .mappings=${this.mappings}
-            .canEdit=${this.editable}
+            .initialId=${this.mappingDialogId}
+            .usage=${this.mappingUsage()}
+            .canEdit=${this.inEdit}
             @wui:apply=${(e: CustomEvent<{ mappings: StateMapping[] }>) => this.onMappings(e.detail.mappings)}
             @wui:close=${() => (this.mappingOpen = false)}
           ></mf-state-mapping-dialog>`
@@ -1159,11 +1516,12 @@ export class MfAtelierView extends LitElement {
       ${this.thresholdsOpen
         ? html`<mf-trs-thresholds-dialog
             .thresholds=${this.thresholds}
-            .canEdit=${this.editable}
+            .canEdit=${this.inEdit}
             @wui:apply=${(e: CustomEvent<{ thresholds: TrsThresholds[] }>) => this.onThresholds(e.detail.thresholds)}
             @wui:close=${() => (this.thresholdsOpen = false)}
           ></mf-trs-thresholds-dialog>`
         : ''}
+      ${this.renderVpDelete()}
       ${this.confirmDeleteOpen
         ? html`<mf-reason-dialog
             heading=${localize(MSG.view.confirmDeleteHeading)}
@@ -1175,8 +1533,9 @@ export class MfAtelierView extends LitElement {
       ${this.resourcesOpen
         ? html`<mf-graphics-catalog
             .store=${this.store}
-            .canEdit=${this.editable}
+            .canEdit=${this.inEdit}
             @wui:change=${() => this.loadResources()}
+            @wui:replaced=${(e: CustomEvent<string>) => this.scene?.reloadResource(e.detail)}
             @wui:close=${() => (this.resourcesOpen = false)}
           ></mf-graphics-catalog>`
         : ''}
@@ -1254,7 +1613,7 @@ export class MfAtelierView extends LitElement {
   }
 
   /** Resolve each linked machine's composite ALI risk from the loaded inventory
-   * and push it onto the scene (bubble / popup show it via the Affichage config). */
+   * and push it onto the scene (the popup shows it via the Affichage config). */
   private applyAliRisk(): void {
     const byId = new Map(this.aliAssets.map((a) => [a.id, a]));
     let touched = false;
@@ -1300,6 +1659,28 @@ export class MfAtelierView extends LitElement {
   }
 
   /** Resolve the state mapping bound to a machine (for the dashboard Gantt). */
+  /** Open the state mappings dialog on a mapping: the one of the machine it is opened for, else the first. */
+  private openMappings(id: string | undefined): void {
+    this.mappingDialogId = id;
+    this.mappingOpen = true;
+  }
+
+  /** The mapping of the symbol selected, as the scene resolves it; none selected: undefined. */
+  private selectedMachineMapping(): string | undefined {
+    const m = this.machines.find((x) => x.id === this.selectedId);
+    return m ? this.mappingFor(m).id : undefined;
+  }
+
+  /** How many machines of the atelier each mapping drives (a machine without one: the first). */
+  private mappingUsage(): Record<string, number> {
+    const usage: Record<string, number> = {};
+    for (const m of this.machines) {
+      const id = this.mappingFor(m).id;
+      usage[id] = (usage[id] ?? 0) + 1;
+    }
+    return usage;
+  }
+
   private mappingFor(m: Pick<MachineDef, 'stateMappingId'>): StateMapping {
     return (
       this.mappings.find((mp) => mp.id === m.stateMappingId) ??
@@ -1308,26 +1689,15 @@ export class MfAtelierView extends LitElement {
     );
   }
 
-  /** Atelier-wide mapping used for scene/label colours (the default, else first). */
-  private primaryMapping(): StateMapping {
-    return (
-      this.mappings.find((mp) => mp.id === 'default') ??
-      this.mappings[0] ??
-      DEFAULT_STATE_MAPPINGS[0]
-    );
-  }
-
   /**
-   * Push the atelier's states to the scene (dots, leaders, bubbles): those of every mapping
-   * of the atelier — a machine may use another mapping than the primary one — with the
-   * primary mapping's "not connected" overlay colour.
+   * Push the atelier's state mappings to the scene: each machine shows its state — LED, floor mark, tag — with its own
+   * mapping's colours, producing states and normal state.
    */
   private applyStateColors(): void {
-    const defs = atelierStates(this.mappings.length ? this.mappings : DEFAULT_STATE_MAPPINGS);
-    const colors: Record<string, string> = Object.fromEntries(defs.map((s) => [s.key, s.color]));
-    colors['disconnected'] = stateColor(this.primaryMapping(), 'disconnected');
-    this.scene?.setStateColors(colors);
-    this.scene?.setStateDefs(defs);
+    // Each machine with its own mapping's colours and producing states (LED, floor mark, tag).
+    this.scene?.setStateMappings(this.mappings);
+    this.applyStateAnimations();
+    this.applyValueAnimations();
   }
 
   private resolveDashboardService(): DashboardService | null {
@@ -1374,31 +1744,458 @@ export class MfAtelierView extends LitElement {
   // --- handlers --------------------------------------------------------------
 
   private onSelect(id: string): void {
-    this.selectedId = id;
+    if (id !== this.selectedId) this.showSymbolTab();
+    this.clickSelect.click(id, this.selectedId);
+  }
+
+  /** Edit mode: a symbol selected shows its settings. */
+  private showSymbolTab(): void {
+    // While laying out, the tray and the tools for the selection stay at hand.
+    const laying = this.tool === 'layout' && this.editPanel.tab === 'layout';
+    if (this.inEdit && !laying && !(this.editPanel.open && this.editPanel.tab === 'symbol')) {
+      this.onEditPanel({ ...this.editPanel, open: true, tab: 'symbol' }, true);
+    }
   }
 
   private onFocus(id: string): void {
+    this.clickSelect.cancel();
+    this.showSymbolTab();
     this.selectedId = id;
     this.scene?.focusMachine(id);
   }
 
-  /** Edit mode moves the machines and their bubbles; the markers have their own button (#379). */
-  private async toggleEditMode(): Promise<void> {
-    if (!this.editMode && !(await this.takeLock())) return;
-    this.editMode = !this.editMode;
-    this.scene?.setEditMode(this.editMode);
-    if (!this.editMode) void this.giveLockBackIfIdle();
+  /** Into the edit mode, once the atelier's lock is taken: the symbols move, the panel sets the rest. */
+  private async startEditing(): Promise<void> {
+    if (this.inEdit || !this.editable || !(await this.takeLock())) return;
+    // The grant may have gone while the lock was asked for.
+    if (!this.editable) {
+      void this.editLock?.release();
+      return;
+    }
+    this.editMode = true;
+    this.history.start(historyStep(this.buildAtelier()));
+    this.historyChanged();
+    this.viewpointsOpen = false;
+    this.scene?.setEditMode(true);
+    // The panel as the user left it, on the tab of a tool: that tool.
+    const { tab, open } = this.editPanel;
+    if (this.selectedId) this.showSymbolTab();
+    else if (open && (tab === 'layout' || tab === 'zones')) this.useTool(tab);
   }
 
-  /** Markers button (#379): shows the placement markers, a click on the floor adding one, or hides them. */
-  private async toggleMarkers(): Promise<void> {
-    if (!this.markersShown && !(await this.takeLock())) return;
-    this.markersShown = !this.markersShown;
-    this.scene?.setMarkersVisible(this.markersShown);
-    if (!this.markersShown) {
-      this.pinEdit = null;
-      void this.giveLockBackIfIdle();
+  /** Out of the edit mode: what is left to save is saved, then the lock given back for the others. */
+  private stopEditing(): void {
+    this.flushSave();
+    this.leaveEditMode();
+    void this.editLock?.release();
+  }
+
+  private leaveEditMode(): void {
+    this.useTool('select');
+    this.editMode = false;
+    this.selection = this.selectedId ? new Set([this.selectedId]) : NOTHING;
+    this.history.clear();
+    this.historyChanged();
+    this.scene?.setEditMode(false);
+  }
+
+  // ------------------------------------------------------------------ layout: tools, selection, grid
+
+  /** What the scene draws of the layout; the same references as long as nothing of it changed. */
+  private layoutState(): LayoutState {
+    return {
+      tool: this.inEdit ? this.tool : 'select',
+      snap: this.snap,
+      gridStep: this.gridStep,
+      zones: this.zones,
+      zonesShown: this.shownDisplay.zones === true,
+      zoneId: this.zoneId,
+      zoneDraft: this.typedZone(),
+      selection: this.selection
+    };
+  }
+
+  /** The selected zone as typed over another one, while the zones tool edits it; null: none. */
+  private typedZone(): Zone | null {
+    const draft = this.zoneDraft;
+    if (!draft || draft.of !== this.zones || draft.zone.id !== this.zoneId || !this.inEdit || this.tool !== 'zones') return null;
+    return draft.zone;
+  }
+
+  /** An edit tool; those of the floor are used on the plan, seen from above, and the camera then goes back. */
+  private useTool(tool: EditTool): void {
+    this.layoutNotice = '';
+    if (tool === this.tool) {
+      if (tool !== 'select') this.onEditPanel({ ...this.editPanel, open: true, tab: tool }, true);
+      return;
     }
+    const onPlan = this.tool !== 'select';
+    this.tool = tool;
+    if (tool !== 'zones') this.zoneId = null;
+    if (tool === 'select') {
+      // The user back in 3D by themselves keeps their view.
+      if (this.beforePlan && this.cameraMode === '2d') {
+        this.switchCamera('3d');
+        this.scene?.applyView(this.beforePlan.pos, this.beforePlan.target);
+        this.scheduleViewSave();
+      }
+      this.beforePlan = null;
+      if (this.editPanel.tab === 'layout' || this.editPanel.tab === 'zones') this.onEditPanel({ ...this.editPanel, tab: 'symbol' }, true);
+      return;
+    }
+    if (!onPlan && this.scene) {
+      this.beforePlan = this.cameraMode === '3d' ? this.scene.captureView() : null;
+      this.switchCamera('2d');
+      this.scene.setCameraMode('2d');
+      // The whole floor, whatever was on screen.
+      const { length: w, width: d } = this.building;
+      this.scene.frameZone({ x: -w / 2, z: -d / 2, w, d }, { ...this.moduleSettings.openingView, mode: 'plan' }, 0);
+    }
+    this.onEditPanel({ ...this.editPanel, open: true, tab: tool }, true);
+  }
+
+  /** The panel's tabs: those of a tool take it. */
+  private onPanelTab(prefs: EditPanelPrefs, done: boolean): void {
+    const { tab } = prefs;
+    const opened = prefs.open && tab !== this.editPanel.tab;
+    this.onEditPanel(prefs, done);
+    if (opened && (tab === 'layout' || tab === 'zones')) this.useTool(tab);
+  }
+
+  /** A symbol clicked in edit mode: alone, or (Ctrl, Shift) with those selected already. */
+  private onPick(id: string, add: boolean): void {
+    this.layoutNotice = '';
+    if (!add) {
+      if (this.selection.size > 1) this.selectSymbols([id]);
+      else this.onSelect(id);
+      return;
+    }
+    const next = new Set(this.selection);
+    if (!next.delete(id)) next.add(id);
+    this.selectSymbols([...next], next.has(id) ? id : undefined);
+  }
+
+  /** The symbols selected together; the panel shows `first`, else the last one. */
+  private selectSymbols(ids: readonly string[], first = ids.at(-1)): void {
+    this.clickSelect.cancel();
+    this.selection = ids.length > 0 ? new Set(ids) : NOTHING;
+    this.selectedId = first ?? null;
+    if (ids.length > 0) this.showSymbolTab();
+  }
+
+  private get grid(): LayoutGrid {
+    return layoutGrid(this.building, this.gridStep);
+  }
+
+  /** The sizes of the symbols, which their models give: only the scene has them. */
+  private get floor(): Floor {
+    return {
+      rectOf: (def) => this.scene?.rectOf(def) ?? null,
+      positionFor: (def, centre) => this.scene?.positionFor(def, centre) ?? centre
+    };
+  }
+
+  private overlapCount(): number {
+    const shown = this.machines.filter((m) => !m.toPlace && !m.hidden);
+    return overlapping(shown.flatMap((m) => {
+      const rect = this.scene?.rectOf(m);
+      return rect ? [{ id: m.id, rect }] : [];
+    })).size;
+  }
+
+  /** Changes of place and size, shown at once and saved. */
+  private patchSymbols(patches: SymbolPatches): void {
+    if (!this.inEdit || patches.size === 0) return;
+    this.layoutNotice = '';
+    this.machines = patched(this.machines, patches);
+    this.scene?.syncPlacements(this.machines);
+    this.scheduleSave();
+  }
+
+  /** Symbols dropped: placed, so their "à placer" mark goes. */
+  private onSymbolsMoved(moves: SymbolMoves): void {
+    this.commitHistory();
+    this.patchSymbols(new Map([...moves].map(([id, at]) => [id, { ...at, toPlace: undefined }])));
+    // What was just set down is what the keys and the panel act on.
+    if ([...moves.keys()].some((id) => !this.selection.has(id))) this.selectSymbols([...moves.keys()]);
+  }
+
+  private onLayoutAsk(ask: LayoutAsk): void {
+    // Each action is a step of its own to undo, however quickly they follow each other.
+    this.commitHistory();
+    // Without a selection, a layout is tidied as a whole.
+    const some = this.selection.size > 0 ? this.selection : new Set(this.machines.map((m) => m.id));
+    switch (ask.do) {
+      case 'step':
+        this.gridStep = ask.step;
+        this.scheduleSave();
+        break;
+      case 'snap':
+        this.snap = ask.on;
+        break;
+      case 'take':
+        this.useTool('layout');
+        this.scene?.setLayout(this.layoutState());
+        this.scene?.takeFromTray(ask.id, ask.event);
+        break;
+      case 'place':
+        this.patchSymbols(placed(this.machines, new Set(ask.ids), this.floor, { grid: this.grid, building: this.building }));
+        this.selectSymbols(ask.ids);
+        break;
+      case 'arrange':
+        this.patchSymbols(arranged(this.machines, this.selection, this.floor, ask.how));
+        break;
+      case 'align-grid':
+        this.patchSymbols(aligned(this.machines, some, this.floor, this.grid));
+        break;
+      case 'standard':
+        this.patchSymbols(standardised(this.machines, some, this.floor));
+        break;
+      case 'rotate':
+        this.patchSymbols(turned(this.machines, this.selection, this.floor, this.snap ? this.grid : null));
+        break;
+      case 'duplicate':
+        this.duplicateSelection();
+        break;
+      default:
+        this.deleting = this.machines.filter((m) => this.selection.has(m.id));
+    }
+  }
+
+  private duplicateSelection(): void {
+    if (!this.inEdit || this.selection.size === 0) return;
+    const copies = duplicated(this.machines, this.selection, this.floor, { grid: this.grid, building: this.building }, Date.now());
+    this.machines = [...this.machines, ...copies];
+    this.rebuildMachines();
+    this.selectSymbols(copies.map((m) => m.id));
+  }
+
+  /** The keyboard in edit mode: undo and redo anywhere but in a field, the rest over the scene. */
+  private readonly onEditKey = (e: KeyboardEvent): void => {
+    if (!this.inEdit || this.editing || this.wizardOpen || this.deleting.length > 0) return;
+    const path = e.composedPath();
+    if (path.some((el) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
+    // Nothing focused, or the scene: the keys are for the selection.
+    const run = this.editKey(e, path[0] === document.body || path.includes(this.canvasEl));
+    if (!run) return;
+    e.preventDefault();
+    e.stopPropagation();
+    run();
+  };
+
+  private editKey(e: KeyboardEvent, overScene: boolean): (() => void) | null {
+    const key = e.key.toLowerCase();
+    if (e.ctrlKey || e.metaKey) {
+      if (key === 'z') return () => (e.shiftKey ? this.redo() : this.undo());
+      if (key === 'y') return () => this.redo();
+      return key === 'd' && this.selection.size > 0 ? () => this.duplicateSelection() : null;
+    }
+    if (!overScene) return null;
+    if (key === 'delete' && this.zoneId) return () => this.zoneId && this.onZonesAsk({ do: 'delete', id: this.zoneId });
+    if (this.selection.size === 0) return null;
+    const step = this.snap && !e.altKey ? this.gridStep : FINE_STEP;
+    const move = (dx: number, dz: number) => () => this.patchSymbols(nudged(this.machines, this.selection, dx * step, dz * step));
+    switch (key) {
+      case 'arrowleft':
+        return move(-1, 0);
+      case 'arrowright':
+        return move(1, 0);
+      case 'arrowup':
+        return move(0, -1);
+      case 'arrowdown':
+        return move(0, 1);
+      case 'r':
+        return () => this.onLayoutAsk({ do: 'rotate' });
+      case 'delete':
+        return () => this.onLayoutAsk({ do: 'delete' });
+      case 'escape':
+        return () => this.selectSymbols([]);
+      default:
+        return null;
+    }
+  }
+
+  // ------------------------------------------------------------------ zones
+
+  /** The states of the machines of each zone, on its name in the scene. */
+  private showZoneStats(): void {
+    if (!this.scene || this.zones.length === 0) return;
+    const states = atelierStates(this.mappings.length ? this.mappings : DEFAULT_STATE_MAPPINGS);
+    const byZone = new Map<string, MachineDef[]>(this.zones.map((k) => [k.id, []]));
+    for (const m of this.machines) {
+      const zone = zoneOf(m, this.zones);
+      if (zone) byZone.get(zone.id)?.push(m);
+    }
+    const stats = new Map<string, ZoneStats>([...byZone].map(([id, machines]) => [id, fleetStats(machines, states)]));
+    this.scene.setZoneStats(stats, {
+      fault: localize(MSG.view.statFault),
+      stop: localize(MSG.view.statStop),
+      production: localize(MSG.view.statProduction),
+      offline: DISCONNECTED_LABEL
+    });
+  }
+
+  /** A zone's name clicked outside the edit mode: the zone fills the view. */
+  private openZone(id: string): void {
+    const zone = this.zones.find((k) => k.id === id);
+    if (!zone) return;
+    const mode = this.cameraMode === '2d' ? 'plan' : 'tilted';
+    this.scene?.frameZone(zone, { ...this.moduleSettings.openingView, mode }, this.atelier.opening?.front ?? 0);
+    this.onUserMove();
+  }
+
+  private selectZone(id: string | null): void {
+    this.layoutNotice = '';
+    this.zoneId = id;
+    if (id) this.useTool('zones');
+  }
+
+  private setZones(zones: Zone[]): void {
+    this.layoutNotice = '';
+    this.zones = zones;
+    this.scheduleSave();
+  }
+
+  /** « Zone 3 », in the next colour. */
+  private newZone(box: ZoneBox, name?: string): Zone {
+    let n = this.zones.length + 1;
+    while (this.zones.some((k) => k.name === `${localize(MSG.zones.newName)} ${n}`)) n++;
+    return {
+      id: `zone-${Date.now()}-${n}`,
+      name: uniqueName(name ?? `${localize(MSG.zones.newName)} ${n}`, this.zones),
+      color: ZONE_COLORS[this.zones.length % ZONE_COLORS.length],
+      x: box.x, z: box.z, w: box.w, d: box.d
+    };
+  }
+
+  private addZone(box: ZoneBox): void {
+    if (!this.inEdit) return;
+    this.commitHistory();
+    const zone = this.newZone(box);
+    this.setZones([...this.zones, zone]);
+    this.zoneId = zone.id;
+  }
+
+  private onZoneEdited(zone: Zone, moves: SymbolMoves): void {
+    if (!this.inEdit) return;
+    this.commitHistory();
+    this.setZones(this.zones.map((k) => (k.id === zone.id ? zone : k)));
+    this.zoneId = zone.id;
+    this.patchSymbols(new Map(moves));
+  }
+
+  private onZonesAsk(ask: ZonesAsk): void {
+    if (!this.inEdit) return;
+    if (ask.do !== 'select' && ask.do !== 'patch') this.commitHistory();
+    switch (ask.do) {
+      case 'select':
+        this.selectZone(ask.id);
+        break;
+      case 'patch':
+        this.patchZone(ask.id, ask.patch);
+        break;
+      default:
+        this.zoneId = null;
+        this.setZones(this.zones.filter((k) => k.id !== ask.id));
+    }
+  }
+
+  /**
+   * A zone's settings from the panel; its corner changed, its machines go with it. A size or a corner that would stand
+   * over another zone is kept as typed — drawn refused, not saved — so that the next keystroke may make it fit.
+   */
+  private patchZone(id: string, patch: Partial<Zone>): void {
+    const zone = this.zones.find((k) => k.id === id);
+    if (!zone) return;
+    const typed = this.typedZone();
+    const placing = (['x', 'z', 'w', 'd'] as const).some((key) => key in patch);
+    if (!placing) {
+      // A name or a colour is saved at once; a size typed over another zone stays as it was typed.
+      const zones = this.zones.map((k) => (k.id === id ? { ...k, ...patch } : k));
+      this.setZones(zones);
+      if (!typed) return;
+      this.zoneDraft = { zone: { ...typed, ...patch }, of: zones };
+      this.layoutNotice = localize(MSG.zones.overlapTyped);
+      return;
+    }
+    const next = movedZone({ ...(typed ?? zone), ...patch }, 0, 0, null);
+    if (!zoneFits(next, id, this.zones)) {
+      this.zoneDraft = { zone: next, of: this.zones };
+      this.layoutNotice = localize(MSG.zones.overlapTyped);
+      return;
+    }
+    this.zoneDraft = null;
+    const inside = new Set(this.machines.filter((m) => zoneOf(m, this.zones)?.id === id).map((m) => m.id));
+    this.setZones(this.zones.map((k) => (k.id === id ? next : k)));
+    if (next.x !== zone.x || next.z !== zone.z) this.patchSymbols(nudged(this.machines, inside, next.x - zone.x, next.z - zone.z));
+  }
+
+  // ------------------------------------------------------------------ undo, redo
+
+  private historyChanged(): void {
+    this.canUndo = this.history.canUndo;
+    this.canRedo = this.history.canRedo;
+  }
+
+  /** What changed since the last step is one of its own, even when not saved yet. */
+  private commitHistory(): void {
+    if (!this.inEdit) return;
+    this.history.commit(historyStep(this.buildAtelier()));
+    this.historyChanged();
+  }
+
+  private undo(): void {
+    this.commitHistory();
+    this.showStep(this.history.undo());
+  }
+
+  private redo(): void {
+    this.commitHistory();
+    this.showStep(this.history.redo());
+  }
+
+  /** The atelier of a step of the history, shown and saved. */
+  private showStep(step: string | null): void {
+    this.historyChanged();
+    if (step === null || !this.inEdit) return;
+    this.layoutNotice = '';
+    const before = { building: JSON.stringify(this.building), machines: this.machines };
+    const doc = fromHistoryStep(step, this.machines);
+    const opening = JSON.stringify(doc.opening);
+    if (opening !== JSON.stringify(this.atelier.opening)) this.atelier = { ...this.atelier, opening: doc.opening };
+    this.atelierName = doc.name ?? this.atelierName;
+    this.building = doc.building ?? this.building;
+    this.display = doc.display ?? this.display;
+    this.mappings = doc.mappings ?? [];
+    this.thresholds = doc.trsThresholds ?? [];
+    this.modelAnimations = doc.modelAnimations ?? {};
+    this.valueAnimations = readValueAnimations(doc.valueAnimations);
+    this.modelBoxes = readModelBoxes(doc.modelBoxes);
+    this.zones = doc.zones ?? [];
+    this.gridStep = gridStepOf(doc.gridStep);
+    this.viewpoints = doc.viewpoints ?? [];
+    this.defaultViewpointId = doc.defaultViewpointId ?? '';
+    if (JSON.stringify(this.building) !== before.building) this.scene?.setBuilding(this.building);
+    this.applyDisplay();
+    this.applyStateColors();
+    this.showStepMachines(before.machines, doc.machines ?? []);
+    if (this.selectedId && !this.machines.some((m) => m.id === this.selectedId)) this.selectedId = null;
+    if ([...this.selection].some((id) => !this.machines.some((m) => m.id === id))) this.selection = this.selectedId ? new Set([this.selectedId]) : NOTHING;
+    if (!this.zones.some((k) => k.id === this.zoneId)) this.zoneId = null;
+    this.scheduleSave();
+  }
+
+  /** The symbols of a step: only moved, turned or resized, they are set again without being rebuilt. */
+  private showStepMachines(before: readonly MachineDef[], after: MachineDef[]): void {
+    const onlyPlaced = historyStep({ ...this.atelier, machines: withoutPlacing(before) }) === historyStep({ ...this.atelier, machines: withoutPlacing(after) });
+    if (!onlyPlaced) {
+      this.machines = after;
+      this.rebuildMachines();
+      return;
+    }
+    const places = new Map(after.map((m) => [m.id, Object.fromEntries([...PLACING].map((k) => [k, (m as unknown as Record<string, unknown>)[k]]))]));
+    this.machines = patched(before, places);
+    this.scene?.syncPlacements(this.machines);
   }
 
   // ------------------------------------------------------------------ several people on the atelier (#402)
@@ -1412,15 +2209,7 @@ export class MfAtelierView extends LitElement {
     const lock = new AtelierEditLock(this.atelier.id);
     lock.onChange = () => (this.lockHolder = lock.holder);
     lock.onLost = (holder) => {
-      if (this.editMode) {
-        this.editMode = false;
-        this.scene?.setEditMode(false);
-      }
-      if (this.markersShown) {
-        this.markersShown = false;
-        this.scene?.setMarkersVisible(false);
-        this.pinEdit = null;
-      }
+      this.leaveEditMode();
       this.collabNotice = lockLostMsg(holder?.user ?? '');
     };
     lock.watch();
@@ -1468,7 +2257,7 @@ export class MfAtelierView extends LitElement {
     this.editLock = null;
   }
 
-  /** Edit mode or the markers about to come on: the atelier's edit lock, unless someone else holds it. */
+  /** Edit mode about to come on: the atelier's edit lock, unless someone else holds it. */
   private async takeLock(): Promise<boolean> {
     if (this.remoteSave) {
       // Changed by someone else since opened: reload first, or the edit would erase their change.
@@ -1479,11 +2268,6 @@ export class MfAtelierView extends LitElement {
     const ok = await this.editLock.acquire();
     if (!ok) this.collabNotice = lockHolderMsg(this.editLock.holder?.user ?? '', this.editLock.holder?.since ?? '');
     return ok;
-  }
-
-  /** Edit mode and markers both off: the lock given back for the others. */
-  private async giveLockBackIfIdle(): Promise<void> {
-    if (!this.editMode && !this.markersShown) await this.editLock?.release();
   }
 
   /** The atelier reloaded as saved now (#402): the page opens it again. */
@@ -1511,63 +2295,13 @@ export class MfAtelierView extends LitElement {
     return parts.length ? html`${parts}` : nothing;
   }
 
-  /** A click on the floor, markers shown (#379): a new marker there, numbered, renamed by clicking it (#63). */
-  private addMarker(x: number, z: number): void {
-    this.pinEdit = null;
-    const label = `${localize(MSG.markers.newLabel)} ${nextMarkerNumber(this.markers)}`;
-    this.onMarkers([...this.markers, { id: `mk-${Date.now()}`, label, x, z }]);
-  }
-
-  /** A pin clicked (markers shown, #379): its editor (name, delete) opens beside it. */
-  private openPinEdit(id: string, clientX: number, clientY: number): void {
-    const marker = this.markers.find((k) => k.id === id);
-    if (!marker) return;
-    const rect = this.viewportEl.getBoundingClientRect();
-    this.pinEdit = { id, x: clientX - rect.left, y: clientY - rect.top, label: marker.label };
-  }
-
-  private renderPinEdit(): TemplateResult {
-    const edit = this.pinEdit;
-    if (!edit) return html``;
-    const commit = (): void => {
-      const label = edit.label.trim();
-      if (label) this.onMarkers(this.markers.map((k) => (k.id === edit.id ? { ...k, label } : k)));
-      this.pinEdit = null;
-    };
-    const remove = (): void => {
-      this.onMarkers(this.markers.filter((k) => k.id !== edit.id));
-      this.pinEdit = null;
-    };
-    return html`
-      <div class="pin-edit" style="left: ${edit.x + 12}px; top: ${edit.y + 12}px">
-        <ix-input
-          label=${localize(MSG.markers.label)}
-          .value=${edit.label}
-          @valueChange=${(e: CustomEvent<string>) => (this.pinEdit = { ...edit, label: String(e.detail) })}
-          @keydown=${(e: KeyboardEvent) => {
-            if (e.key === 'Enter') commit();
-            else if (e.key === 'Escape') this.pinEdit = null;
-          }}
-        ></ix-input>
-        <ix-icon-button ghost size="16" icon="check" title=${localize(MSG.view.confirm)} @click=${commit}></ix-icon-button>
-        <ix-icon-button ghost size="16" icon="trashcan" title=${localize(MSG.markers.remove)} @click=${remove}></ix-icon-button>
-        <ix-icon-button ghost size="16" icon="close" title=${localize(MSG.markers.close)} @click=${() => (this.pinEdit = null)}></ix-icon-button>
-      </div>
-    `;
-  }
-
-  private onMachineMove(id: string, x: number, z: number): void {
-    // Moved by the user: placed, so its "à placer" mark goes (saved with the atelier).
-    this.machines = this.machines.map((m) =>
-      m.id === id ? placeMachine(m, Math.round(x * 10) / 10, Math.round(z * 10) / 10) : m
-    );
-    this.scene?.updateMachineLive(id, { toPlace: undefined });
-    this.scheduleSave();
-  }
-
-  /** The display toggles shown: the atelier's, with the viewer's own over them. */
+  /** The display toggles shown: the atelier's, with the viewer's own (and the saved view's) over them. */
   private get shownDisplay(): DisplayConfig {
-    return { ...this.display, ...this.userDisplay };
+    return {
+      ...this.display,
+      ...this.userDisplay,
+      zones: (this.userDisplay.zones ?? this.display.zones) !== false
+    };
   }
 
   /**
@@ -1589,16 +2323,49 @@ export class MfAtelierView extends LitElement {
     this.applyDisplay();
   }
 
-  private onBuilding(building: BuildingConfig): void {
-    this.building = building;
-    this.scene?.setBuilding(building);
-    this.buildingOpen = false;
+  /** The building or its sky changed in the panel: shown while it is set, saved with the atelier. */
+  private onBuilding(patch: Partial<BuildingConfig>): void {
+    if (!this.inEdit) return;
+    this.building = { ...this.building, ...patch };
+    this.showInScene('building', () => this.scene?.setBuilding(this.building));
     this.scheduleSave();
+  }
+
+  /** A setting of the selected symbol changed in the panel: its model and tag alone are rebuilt. */
+  private onSymbolPatch(patch: Partial<MachineDef>): void {
+    const id = this.selectedId;
+    if (!this.inEdit || !id) return;
+    // A place typed is a place given.
+    const placing = 'x' in patch || 'z' in patch ? { ...patch, toPlace: undefined } : patch;
+    const change = 'footprint' in patch ? { ...placing, symbolScale: undefined } : placing;
+    if (Object.keys(change).every((k) => PLACING.has(k))) {
+      this.patchSymbols(new Map([[id, change]]));
+      return;
+    }
+    this.machines = this.machines.map((m) => (m.id === id ? { ...m, ...change } : m));
+    this.trying = null;
+    this.showInScene(`symbol:${id}`, () => {
+      const m = this.machines.find((x) => x.id === id);
+      if (m) this.scene?.replaceMachine(m);
+    });
+    this.scheduleSave();
+  }
+
+  /** Shown in the scene at the pace of {@link SCENE_EDIT_MS}: a slider tells more values than a scene can rebuild. */
+  private showInScene(key: string, show: () => void): void {
+    this.sceneEdits.set(key, show);
+    if (this.sceneEditTimer) return;
+    this.sceneEditTimer = window.setTimeout(() => {
+      this.sceneEditTimer = 0;
+      const edits = [...this.sceneEdits.values()];
+      this.sceneEdits.clear();
+      for (const edit of edits) edit();
+    }, SCENE_EDIT_MS);
   }
 
   /** "Add a symbol": the wizard, with the site's machines (#381) and the other ateliers' symbols to copy (#67). */
   private async openWizard(): Promise<void> {
-    if (!this.editable) return;
+    if (!this.inEdit) return;
     this.wizardOpen = true;
     this.otherSymbols = [];
     void this.loadSiteSymbols();
@@ -1615,25 +2382,31 @@ export class MfAtelierView extends LitElement {
 
   /**
    * A symbol from the wizard: a copy of another atelier's or a new one gets a new id (`keepId`: the id is the
-   * site's machine); not bound to a marker, "à placer" at the centre of the floor, shown at once.
+   * site's machine); of the standard size, "à placer": in the tray of the layout tool, taken from there to the floor.
    */
   private onAddSymbol(source: MachineDef, keepId: boolean): void {
     if (!this.editable) return;
     if (keepId && this.machines.some((m) => m.id === source.id)) return;
     // A symbol's name is unique in its atelier (#276): a taken one gets the first free « (n) ».
     const name = uniqueName(source.name, this.machines);
-    const def: MachineDef = { ...source, name, id: keepId ? source.id : `machine-${Date.now()}`, x: 0, z: 0, toPlace: true };
-    delete def.markerId;
-    delete def.bubbleOffset;
+    const def = newSymbol(source, keepId ? source.id : `machine-${Date.now()}`, name);
     this.machines = [...this.machines, def];
     this.wizardOpen = false;
     this.rebuildMachines();
-    this.onFocus(def.id);
+    this.layOut([def.id]);
+  }
+
+  /** The symbols just added, in the tray of the layout tool. */
+  private layOut(ids: string[]): void {
+    this.useTool('layout');
+    this.onEditPanel({ ...this.editPanel, open: true, tab: 'layout' }, true);
+    this.selectSymbols(ids);
   }
 
   /** Symbols imported by the wizard (winccoa-fra-msp-stma#338), added by `applyImport` (symbol-import.ts); one save. */
   private onImportSymbols(imp: SymbolImport): void {
     if (!this.editable) return;
+    const known = new Set(this.machines.map((m) => m.id));
     const r = applyImport(this.machines, this.mappings, imp, Date.now());
     if (r.mappingsAdded) {
       this.mappings = r.mappings;
@@ -1642,11 +2415,14 @@ export class MfAtelierView extends LitElement {
     this.machines = r.machines;
     this.wizardOpen = false;
     this.rebuildMachines();
-    if (r.focus) this.onFocus(r.focus);
+    const added = r.machines.filter((m) => m.toPlace && !known.has(m.id)).map((m) => m.id);
+    if (added.length > 0) this.layOut(added);
+    else if (r.focus) this.onFocus(r.focus);
   }
 
-  private onEdit(id: string): void {
+  private onEdit(id: string, tab = 0): void {
     if (this.displayOnly) return;
+    this.editingTab = tab;
     const m = this.machines.find((x) => x.id === id);
     if (m) this.editing = { ...m, kpis: (m.kpis ?? []).map((k) => ({ ...k })) };
   }
@@ -1670,9 +2446,15 @@ export class MfAtelierView extends LitElement {
   }
 
   private onDelete(id: string): void {
+    this.deleteSymbols(new Set([id]));
+  }
+
+  private deleteSymbols(ids: ReadonlySet<string>): void {
     if (!this.editable) return;
-    this.machines = this.machines.filter((m) => m.id !== id);
-    if (this.selectedId === id) this.selectedId = null;
+    this.commitHistory();
+    this.machines = this.machines.filter((m) => !ids.has(m.id));
+    if (this.selectedId && ids.has(this.selectedId)) this.selectedId = null;
+    if (this.selection.size > 1) this.selection = this.selectedId ? new Set([this.selectedId]) : NOTHING;
     this.rebuildMachines();
   }
 
@@ -1684,21 +2466,6 @@ export class MfAtelierView extends LitElement {
     this.scheduleSave();
   }
 
-  /**
-   * New markers, placed, renamed, deleted or dragged as pins (markers shown, #379): the machines bound to a
-   * moved marker follow it (SDS 2.2 SL-IMP-02).
-   */
-  private onMarkers(markers: PlacementMarker[]): void {
-    this.machines = followMarkers(this.machines, this.markers, markers);
-    this.markers = markers;
-    this.scene?.setMarkers(markers);
-    this.rebuildMachines();
-  }
-
-  private onMarkerMove(id: string, x: number, z: number): void {
-    this.onMarkers(this.markers.map((k) => (k.id === id ? { ...k, x, z } : k)));
-  }
-
   private onThresholds(thresholds: TrsThresholds[]): void {
     this.thresholds = thresholds;
     this.thresholdsOpen = false;
@@ -1707,44 +2474,30 @@ export class MfAtelierView extends LitElement {
 
   private applyDisplay(): void {
     const shown = this.shownDisplay;
-    this.scene?.setRoofVisible(shown.roof);
-    this.scene?.setLabelsEnabled(shown.labels);
-    this.scene?.setAlertOnly(shown.alertOnly);
-    // The atelier's own setting, never a viewer's (#56).
-    this.scene?.setBubblesOnHover(this.display.bubblesOnHover === true);
+    // Nothing between the floor and the eye while it is laid out: no roof, no tags.
+    const onFloor = this.inEdit && this.tool !== 'select';
+    this.scene?.setRoofVisible(shown.roof && !onFloor);
+    this.scene?.setLabelsEnabled(!onFloor);
+    this.scene?.setFloorMarks(shown.floorMarks);
+    this.scene?.setFloorCurtain(shown.floorCurtain !== false);
   }
 
-  /**
-   * A bubble moved / resized by hand in edit mode, or back to automatic (null): saved in the atelier (#59). Outside
-   * edit mode, `personal`: the viewer's own bubble, kept in their settings only (winccoa-fra-msp-stma#400).
-   */
-  private onBubbleEdit(id: string, patch: BubblePatch, personal = false): void {
-    if (personal) {
-      savePersonalBubble(this.atelier.id, id, { offset: patch.bubbleOffset, size: patch.bubbleSize });
-      return;
-    }
-    this.machines = this.machines.map((m) => {
-      if (m.id !== id) return m;
-      const next = { ...m };
-      if (patch.bubbleScale === null) delete next.bubbleScale;
-      else if (patch.bubbleScale !== undefined) next.bubbleScale = patch.bubbleScale;
-      if (patch.bubbleSize === null) delete next.bubbleSize;
-      else if (patch.bubbleSize !== undefined) next.bubbleSize = patch.bubbleSize;
-      if (patch.bubbleOffset === null) delete next.bubbleOffset;
-      else if (patch.bubbleOffset !== undefined) next.bubbleOffset = patch.bubbleOffset;
-      return next;
-    });
+  /** Edit panel: whether a curtain of light rises from the marks — for this atelier and everyone. */
+  private setFloorCurtain(shown: boolean): void {
+    this.display = { ...this.display, floorCurtain: shown ? undefined : false };
+    this.applyDisplay();
     this.scheduleSave();
   }
 
-  /** Edit toolbar: bubbles always shown, or on hover only — for this atelier and everyone (#56). */
-  private toggleBubblesOnHover(): void {
-    this.display = { ...this.display, bubblesOnHover: !this.display.bubblesOnHover };
+  /** Edit panel: which machines are marked on the floor — for this atelier and everyone. */
+  private setFloorMarks(floorMarks: FloorMarks): void {
+    this.display = { ...this.display, floorMarks };
     this.applyDisplay();
     this.scheduleSave();
   }
 
   private rebuildMachines(): void {
+    this.trying = null;
     this.scene?.setMachines(this.machines);
     this.applyAliRisk();
     this.resubscribeDps();
@@ -1752,28 +2505,13 @@ export class MfAtelierView extends LitElement {
   }
 
   private back(): void {
+    // The last change, made less than the save delay ago, would go with the view.
+    this.flushSave();
     this.dispatchEvent(new CustomEvent('wui:back', { bubbles: true, composed: true }));
   }
 
-  private startRename(): void {
-    this.renaming = true;
-  }
-
-  private onRenameKey(e: KeyboardEvent): void {
-    if (e.key === 'Enter') this.commitRename();
-    else if (e.key === 'Escape') {
-      this.renaming = false;
-      this.atelierName = this.atelier.name;
-    }
-  }
-
-  private commitRename(): void {
-    this.renaming = false;
-    const name = this.atelierName.trim();
-    if (name === '') {
-      this.atelierName = this.atelier.name;
-      return;
-    }
+  private onRename(name: string): void {
+    if (!this.inEdit) return;
     this.atelierName = name;
     this.scheduleSave();
   }
@@ -1806,19 +2544,23 @@ export class MfAtelierView extends LitElement {
     saveUserViews(this.atelier.id, this.myViews);
   }
 
-  /** Save the current camera (and its 2D / 3D mode) as a new viewpoint of the scope. */
+  /** Save the current camera (and its 2D / 3D mode) and filters as a new viewpoint of the scope, selected. */
   private saveViewpoint(scope: VpScope): void {
     if (!this.scene) return;
     const pose = this.scene.captureView();
     const list = this.vpList(scope);
+    let n = list.length + 1;
+    while (list.some((v) => v.name === `${localize(MSG.view.viewLabel)} ${n}`)) n++;
     const vp: Viewpoint = {
       id: `vp-${Date.now()}`,
-      name: `${localize(MSG.view.viewLabel)} ${list.length + 1}`,
+      name: `${localize(MSG.view.viewLabel)} ${n}`,
       pos: pose.pos,
       target: pose.target,
-      mode: this.cameraMode
+      mode: this.cameraMode,
+      ...this.currentFilters()
     };
     this.setVps(scope, [...list, vp], this.vpDefaultId(scope));
+    this.selectedVp = { id: vp.id, scope };
   }
 
   private applyViewpoint(vp: Viewpoint): void {
@@ -1830,14 +2572,52 @@ export class MfAtelierView extends LitElement {
       if (this.cameraMode === '2d' && (!topDown || vp.mode === '3d')) this.switchCamera('3d');
     }
     this.scene?.applyView(vp.pos, vp.target);
+    this.applyViewFilters(vp);
   }
 
-  /** Overwrite a saved viewpoint's pose (and mode) with the current camera. */
+  /** A saved view chosen in the bar. */
+  private selectViewpoint({ id, scope }: ViewRef): void {
+    const vp = this.vpList(scope).find((v) => v.id === id);
+    if (!vp) return;
+    this.selectedVp = { id, scope };
+    this.applyViewpoint(vp);
+  }
+
+  /**
+   * The filters and display toggles a view is saved with; of the tag filter, shared by the ateliers, only what this
+   * one's machines carry.
+   */
+  private currentFilters(): Pick<Viewpoint, 'filter' | 'states' | 'display'> {
+    return {
+      filter: pruneFilter(this.filter, this.filterDims()),
+      states: [...this.stateFilter],
+      display: parseViewDisplay(this.shownDisplay)
+    };
+  }
+
+  /** The filters and display toggles saved with a view, for this viewer only; what it was saved without stays as it is. */
+  private applyViewFilters(vp: Viewpoint): void {
+    if (vp.filter !== undefined) {
+      this.filter = parseFleetFilter(vp.filter);
+      saveFleetFilter(this.filter);
+    }
+    if (Array.isArray(vp.states)) {
+      // A state the mappings no longer have would hide every machine.
+      const known = new Set(this.stateValues().flatMap((s) => s.keys));
+      this.stateFilter = vp.states.filter((k) => known.has(k));
+      saveStateFilter(this.stateFilter);
+    }
+    if (vp.display === undefined) return;
+    this.userDisplay = { ...this.userDisplay, ...parseViewDisplay(vp.display) };
+    saveDisplayPrefs(this.atelier.id, this.userDisplay);
+  }
+
+  /** Overwrite a saved viewpoint's pose (and mode) and filters with the current ones. */
   private updateViewpoint(id: string, scope: VpScope): void {
     if (!this.scene) return;
     const pose = this.scene.captureView();
     const list = this.vpList(scope).map((v) =>
-      v.id === id ? { ...v, pos: pose.pos, target: pose.target, mode: this.cameraMode } : v
+      v.id === id ? { ...v, pos: pose.pos, target: pose.target, mode: this.cameraMode, ...this.currentFilters() } : v
     );
     this.setVps(scope, list, this.vpDefaultId(scope));
   }
@@ -1901,6 +2681,12 @@ export class MfAtelierView extends LitElement {
     if (!this.displayOnly) saveViewPrefs(this.atelier.id, { panel: this.panelOpen });
   }
 
+  /** Zones folded or unfolded in the machine list: remembered for this atelier (the viewer's settings). */
+  private onListFold(folded: string[]): void {
+    this.listFolded = folded;
+    if (!this.displayOnly) saveViewPrefs(this.atelier.id, { folded });
+  }
+
   /** "Reset view" button: back to the scene's start, remembered as the viewer's last camera. */
   private resetView(): void {
     this.scene?.resetView();
@@ -1928,10 +2714,12 @@ export class MfAtelierView extends LitElement {
       module: this.moduleSettings
     });
     if (vp || !opening.view) {
+      this.selectedVp = vp ? { id: vp.id, scope: mine && vp.id === mine ? 'mine' : 'public' } : null;
       if (vp) this.applyViewpoint(vp);
       this.reframe.viewpointApplied();
       return;
     }
+    this.selectedVp = null;
     let view = opening.view;
     if (want3d && view.mode !== 'tilted') view = { ...view, mode: 'tilted' };
     this.switchCamera(view.mode === 'tilted' ? '3d' : '2d');
@@ -1970,36 +2758,11 @@ export class MfAtelierView extends LitElement {
 
   private deleteViewpoint(id: string, scope: VpScope): void {
     this.setVps(scope, this.vpList(scope).filter((v) => v.id !== id), this.vpDefaultId(scope));
+    if (this.selectedVp?.id === id && this.selectedVp.scope === scope) this.selectedVp = null;
   }
 
-  private startVpRename(vp: Viewpoint): void {
-    this.renamingVpId = vp.id;
-    this.vpRenameValue = vp.name;
-  }
-
-  private onVpRenameKey(e: KeyboardEvent, vp: Viewpoint, scope: VpScope): void {
-    if (e.key === 'Enter') this.commitVpRename(vp, scope);
-    else if (e.key === 'Escape') this.renamingVpId = null;
-  }
-
-  private commitVpRename(vp: Viewpoint, scope: VpScope): void {
-    const name = this.vpRenameValue.trim();
-    this.renamingVpId = null;
-    if (name === '' || name === vp.name) return;
-    this.setVps(scope, this.vpList(scope).map((v) => (v.id === vp.id ? { ...v, name } : v)), this.vpDefaultId(scope));
-  }
-
-  /** This atelier as the user's own default page (their settings), or back to the public one. */
-  private setMyLanding(on: boolean): void {
-    this.myLanding = on;
-    saveDefaultPage(on ? this.atelier.id : undefined);
-  }
-
-  /** This atelier as the public default page (role `edit`); the shell clears it on the others. */
-  private setPublicLanding(on: boolean): void {
-    if (!this.publicViewsWritable) return;
-    this.atelier = { ...this.atelier, landing: on || undefined };
-    this.scheduleSave();
+  private renameViewpoint({ id, scope, name }: ViewRef & { name: string }): void {
+    this.setVps(scope, this.vpList(scope).map((v) => (v.id === id ? { ...v, name } : v)), this.vpDefaultId(scope));
   }
 
   private buildAtelier(): Atelier {
@@ -2011,7 +2774,11 @@ export class MfAtelierView extends LitElement {
       machines: this.machines,
       mappings: this.mappings,
       trsThresholds: this.thresholds,
-      ...(this.markers.length > 0 || this.atelier.markers ? { markers: this.markers } : {}),
+      ...(Object.keys(this.modelAnimations).length > 0 || this.atelier.modelAnimations ? { modelAnimations: this.modelAnimations } : {}),
+      ...(Object.keys(this.modelBoxes).length > 0 || this.atelier.modelBoxes ? { modelBoxes: this.modelBoxes } : {}),
+      ...(Object.keys(this.valueAnimations).length > 0 || this.atelier.valueAnimations ? { valueAnimations: this.valueAnimations } : {}),
+      ...(this.zones.length > 0 || this.atelier.zones ? { zones: this.zones } : {}),
+      ...(this.gridStep !== 1 || this.atelier.gridStep ? { gridStep: this.gridStep } : {}),
       viewpoints: this.viewpoints,
       defaultViewpointId: this.defaultViewpointId || undefined
     };
@@ -2021,25 +2788,33 @@ export class MfAtelierView extends LitElement {
     // Display only: the view never writes the atelier (its display toggles stay local).
     if (this.displayOnly) return;
     clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(() => {
-      // Several people on the atelier (#402): nothing saved over a save of someone else not reloaded yet, nor while
-      // someone else holds the edit lock.
-      if (this.remoteSave) {
-        this.collabNotice = remoteSaveMsg(this.remoteSave.by, this.remoteSave.at);
-        return;
-      }
-      if (this.lockHolder && !this.editLock?.held) {
-        this.collabNotice = notSavedMsg(this.lockHolder.user);
-        return;
-      }
-      const atelier = stamped(this.buildAtelier(), this.baseRevision, currentUserName(), this.editLock?.client ?? '');
-      this.baseRevision = atelier.revision ?? this.baseRevision;
-      // Its write, seen live, is this view's (#402, winccoa-wui-pages#109).
-      this.ownWrites.push(Date.now());
-      this.dispatchEvent(
-        new CustomEvent('wui:save', { detail: atelier, bubbles: true, composed: true })
-      );
-    }, SAVE_DEBOUNCE_MS);
+    this.saveTimer = window.setTimeout(() => this.saveNow(), SAVE_DEBOUNCE_MS);
+  }
+
+  /** A save still waiting for its delay, made at once. */
+  private flushSave(): void {
+    if (this.saveTimer) this.saveNow();
+  }
+
+  private saveNow(): void {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = 0;
+    this.commitHistory();
+    // Several people on the atelier (#402): nothing saved over a save of someone else not reloaded yet, nor while
+    // someone else holds the edit lock.
+    if (this.remoteSave) {
+      this.collabNotice = remoteSaveMsg(this.remoteSave.by, this.remoteSave.at);
+      return;
+    }
+    if (this.lockHolder && !this.editLock?.held) {
+      this.collabNotice = notSavedMsg(this.lockHolder.user);
+      return;
+    }
+    const atelier = stamped(this.buildAtelier(), this.baseRevision, currentUserName(), this.editLock?.client ?? '');
+    this.baseRevision = atelier.revision ?? this.baseRevision;
+    // Its write, seen live, is this view's (#402, winccoa-wui-pages#109).
+    this.ownWrites.push(Date.now());
+    this.dispatchEvent(new CustomEvent('wui:save', { detail: atelier, bubbles: true, composed: true }));
   }
 
   private exportAtelier(): void {
@@ -2067,14 +2842,22 @@ export class MfAtelierView extends LitElement {
     if (imported.display) this.display = imported.display;
     if (Array.isArray(imported.mappings)) this.mappings = imported.mappings;
     if (Array.isArray(imported.trsThresholds)) this.thresholds = imported.trsThresholds;
+    if (imported.modelAnimations) this.modelAnimations = imported.modelAnimations;
+    if (imported.valueAnimations) this.valueAnimations = readValueAnimations(imported.valueAnimations);
+    if (imported.modelBoxes) this.modelBoxes = readModelBoxes(imported.modelBoxes);
     if (Array.isArray(imported.viewpoints)) this.viewpoints = imported.viewpoints;
     this.defaultViewpointId = imported.defaultViewpointId ?? '';
     if (Array.isArray(imported.machines)) this.machines = imported.machines;
-    if (Array.isArray(imported.markers)) this.markers = imported.markers;
+    // The machines are the file's: so are the zones they stand in, none included.
+    if (Array.isArray(imported.machines) || imported.zones) this.zones = atelierZones(imported);
+    if (imported.gridStep) this.gridStep = gridStepOf(imported.gridStep);
+    this.zoneId = null;
     this.scene?.setBuilding(this.building);
-    this.scene?.setMarkers(this.markers);
     this.applyDisplay();
+    this.applyStateColors();
     this.rebuildMachines();
+    // Saved as any other edit: an import only shown would come back as before at the next opening.
+    this.scheduleSave();
   }
 
   // --- live datapoint binding ------------------------------------------------
@@ -2136,7 +2919,7 @@ export class MfAtelierView extends LitElement {
    * received are given again to the targets rebuilt here.
    */
   private resubscribeDps(): void {
-    const plan = livePlan(this.machines, this.refValues);
+    const plan = livePlan(this.machines, this.refValues, (m, clip) => clip in valueAnimationsOf(this.valueAnimations, modelRef(m)));
     this.dpTargets = plan.targets;
     this.liveInputs = new Map();
     this.liveCauses = new Map();
@@ -2379,6 +3162,13 @@ export class MfAtelierView extends LitElement {
       this.scene?.updateMachineLive(machine.id, { connected: machine.connected });
       return true;
     }
+    if (target.kind === 'clip') {
+      if (!target.clip) return false;
+      const clipValues = { ...machine.clipValues, [target.clip]: toNumber(raw) };
+      machine.clipValues = clipValues;
+      this.scene?.updateMachineLive(machine.id, { clipValues });
+      return true;
+    }
     if (target.kind === 'tilt') {
       const angle = toNumber(raw);
       machine.tiltAngle = angle;
@@ -2433,8 +3223,8 @@ function viewStyles() {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .topbar .title-input {
-      min-width: 12rem;
+    .edit-btn {
+      flex-shrink: 0;
     }
     .topbar-spacer {
       flex: 1;
@@ -2491,6 +3281,100 @@ function viewStyles() {
     .collab span {
       flex: 1;
     }
+    .viewport--edit::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      border: 2px solid var(--theme-color-primary);
+      border-radius: inherit;
+      pointer-events: none;
+    }
+    /* Above the saved views; and above or below the navigation where it is on the same side. */
+    .edit-panel {
+      position: absolute;
+      top: 0.75rem;
+      bottom: 4.25rem;
+      z-index: 9;
+      max-width: calc(100% - 5rem);
+    }
+    .edit-panel--nav-bottom {
+      bottom: 16rem;
+    }
+    .edit-panel--nav-top {
+      top: 16rem;
+    }
+    .edit-panel--right {
+      right: 0.75rem;
+    }
+    .edit-panel--left {
+      left: 0.75rem;
+    }
+    .tools {
+      position: absolute;
+      top: 0.75rem;
+      z-index: 8;
+      display: flex;
+      align-items: flex-start;
+      gap: 0.5rem;
+      max-width: calc(100% - var(--edit-panel) - 2.5rem);
+      pointer-events: none;
+    }
+    .tools--left {
+      left: 0.75rem;
+    }
+    .tools--right {
+      right: 0.75rem;
+      flex-direction: row-reverse;
+    }
+    .tools--low {
+      top: auto;
+      bottom: 0.75rem;
+      align-items: flex-end;
+    }
+    .palette {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      padding: 0.25rem;
+      pointer-events: auto;
+      background: var(--theme-color-2);
+      border: 1px solid var(--theme-color-soft-bdr);
+      border-radius: var(--theme-default-border-radius);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    }
+    .palette__gap {
+      margin: 0.15rem 0.25rem;
+      border-top: 1px solid var(--theme-color-soft-bdr);
+    }
+    .edit-status {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .edit-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.25rem 0.5rem;
+      font-weight: 600;
+      white-space: nowrap;
+      pointer-events: auto;
+      color: var(--theme-color-primary--contrast);
+      background: var(--theme-color-primary);
+      border-radius: var(--theme-default-border-radius);
+    }
+    .tool-hint {
+      padding: 0.25rem 0.5rem;
+      color: var(--theme-color-soft-text);
+      background: color-mix(in srgb, var(--theme-color-1) 75%, transparent);
+      border-radius: var(--theme-default-border-radius);
+    }
+    .tool-hint--refused {
+      color: var(--theme-color-warning--contrast);
+      background: var(--theme-color-warning);
+    }
     .filters {
       padding: 0.4rem 0.75rem;
       border-bottom: 1px solid var(--theme-color-soft-bdr);
@@ -2506,6 +3390,7 @@ function viewStyles() {
       align-items: center;
       justify-content: center;
       gap: 0.25rem;
+      width: max-content;
       max-width: 70%;
       padding: 0.2rem 0.75rem;
       border-radius: 999px;
@@ -2516,10 +3401,6 @@ function viewStyles() {
     }
     .viewbar:hover {
       opacity: 1;
-    }
-    .viewbar-icon {
-      color: var(--theme-color-soft-text);
-      margin: 0 0.2rem;
     }
     .nav {
       position: absolute;
@@ -2554,23 +3435,72 @@ function viewStyles() {
     .nav:hover {
       opacity: 1;
     }
+    /* The arrows around the home button, and around them the fixed views, each on the side it looks from. */
     .nav-pad {
       display: grid;
-      grid-template-columns: repeat(3, auto);
-      gap: 0.05rem;
+      grid-template-areas:
+        '. . top . .'
+        '. . up . .'
+        'viewleft left home right viewright'
+        '. iso down . .'
+        '. . front . .';
+      gap: 0.1rem;
       justify-items: center;
       align-items: center;
+    }
+    .pad-up {
+      grid-area: up;
+    }
+    .pad-down {
+      grid-area: down;
+    }
+    .pad-left {
+      grid-area: left;
+    }
+    .pad-right {
+      grid-area: right;
+    }
+    .pad-home {
+      grid-area: home;
+    }
+    .view-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 1.75rem;
+      height: 1.75rem;
+      padding: 0;
+      border: none;
+      border-radius: var(--theme-default-border-radius);
+      background: var(--theme-color-primary);
+      color: var(--theme-color-primary--contrast);
+      cursor: pointer;
+    }
+    .view-btn:hover {
+      background: var(--theme-color-primary--hover);
+    }
+    .view-btn:focus-visible {
+      outline: 1px solid var(--theme-color-focus-bdr);
+      outline-offset: 1px;
+    }
+    .view-btn--top {
+      grid-area: top;
+    }
+    .view-btn--front {
+      grid-area: front;
+    }
+    .view-btn--left {
+      grid-area: viewleft;
+    }
+    .view-btn--right {
+      grid-area: viewright;
+    }
+    .view-btn--iso {
+      grid-area: iso;
     }
     .nav-zoom {
       display: flex;
       gap: 0.25rem;
-    }
-    .nav-views {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.25rem;
-      justify-content: center;
-      max-width: 9.5rem;
     }
     .mode-toggle {
       display: flex;
@@ -2630,152 +3560,77 @@ function viewStyles() {
     .stat--offline {
       --c: var(--theme-color-neutral);
     }
-    .mf-label__resize,
-    .mf-label__reset {
-      display: none;
-    }
-    .mf-label,
-    .mf-dot,
-    .mf-pin {
-      /* The fingers drag a bubble, a dot or a pin, never the page under it (#399). */
+    .mf-label {
+      /* A finger on a tag taps it; the page under it does not scroll (#399). */
       touch-action: none;
     }
-    .mf-label--editable {
-      cursor: move;
-      overflow: visible;
-    }
-    /* Outside edit mode, the viewer's own bubble (#400): its handles show under the pointer. */
-    .mf-label--personal:hover {
-      overflow: visible;
-    }
-    .mf-label--editable .mf-label__resize,
-    .mf-label--personal:hover .mf-label__resize {
-      display: block;
-      position: absolute;
-      right: -0.3rem;
-      bottom: -0.3rem;
-      width: 0.8rem;
-      height: 0.8rem;
-      cursor: nwse-resize;
-      background: var(--theme-color-primary);
-      border-radius: 2px;
-    }
-    .mf-label--editable.mf-label--manual .mf-label__reset,
-    .mf-label--personal.mf-label--own:hover .mf-label__reset {
-      display: block;
-      position: absolute;
-      top: -0.6rem;
-      right: -0.6rem;
-      width: 1.2rem;
-      height: 1.2rem;
-      padding: 0;
-      font-size: 0.8rem;
-      line-height: 1;
-      cursor: pointer;
-      color: var(--theme-color-std-text);
-      background: var(--theme-color-2);
-      border: 1px solid var(--theme-color-soft-bdr);
-      border-radius: 50%;
-    }
-    .vp-pages {
-      display: flex;
-      flex-direction: column;
-      gap: 0.25rem;
-      margin-top: 0.5rem;
-      padding-top: 0.5rem;
-      border-top: 1px solid var(--theme-color-soft-bdr);
-      font-size: 0.85rem;
-    }
-    .pin-edit {
-      position: absolute;
-      z-index: 10;
-      display: flex;
-      align-items: flex-end;
-      gap: 0.25rem;
-      background: var(--theme-color-2);
-      border: 1px solid var(--theme-color-soft-bdr);
-      border-radius: var(--theme-default-border-radius);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-      padding: 0.5rem;
-    }
-    .mf-pin {
+    /* The name of a zone and the states of its machines, on its front edge. */
+    .mf-zone {
       position: absolute;
       top: 0;
       left: 0;
-      display: flex;
-      align-items: flex-end;
-      gap: 0.2rem;
-      /* The icon's tip on the anchor: shifted up by its height, left by half its width. */
-      margin: -2rem 0 0 -1rem;
-      pointer-events: auto;
-      cursor: grab;
-      z-index: 7;
-      user-select: none;
-    }
-    .mf-pin__icon {
-      color: var(--theme-color-alarm);
-      filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
-    }
-    .mf-pin__name {
-      margin-bottom: 1.2rem;
-      padding: 0.05rem 0.35rem;
-      font-size: 0.75rem;
-      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      max-width: 16rem;
+      padding: 0.1rem 0.5rem;
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
       white-space: nowrap;
-      color: var(--theme-color-std-text);
-      background: var(--theme-color-2);
-      border: 1px solid var(--theme-color-soft-bdr);
-      border-radius: var(--theme-default-border-radius);
-    }
-    .viewpoints {
-      position: absolute;
-      top: 0.5rem;
-      left: 0.5rem;
-      z-index: 9;
-      width: 240px;
-      max-width: 70%;
-      background: var(--theme-color-2);
-      border: 1px solid var(--theme-color-soft-bdr);
-      border-radius: var(--theme-default-border-radius);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-      padding: 0.5rem;
-    }
-    .vp-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.5rem;
-      margin-bottom: 0.5rem;
-    }
-    .vp-list {
-      display: flex;
-      flex-direction: column;
-      gap: 0.25rem;
-      max-height: 40vh;
-      overflow-y: auto;
-    }
-    .vp-row {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-    }
-    .vp-name {
-      flex: 1;
+      pointer-events: auto;
       cursor: pointer;
-      padding: 0.2rem 0.3rem;
+      color: var(--theme-color-std-text);
+      background: color-mix(in srgb, var(--theme-color-1) 88%, transparent);
+      border: 1px solid var(--zone);
+      border-left-width: 4px;
       border-radius: var(--theme-default-border-radius);
-      display: flex;
+      z-index: 5;
+    }
+    .mf-zone:focus-visible {
+      outline: 1px solid var(--theme-color-focus-bdr);
+      outline-offset: 1px;
+    }
+    .mf-zone__name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .mf-zone__stats {
+      display: inline-flex;
+      gap: 0.4rem;
+    }
+    .mf-zone__count {
+      display: inline-flex;
       align-items: center;
-      gap: 0.3rem;
+      gap: 0.2rem;
     }
-    .vp-default-badge {
-      color: var(--theme-color-primary);
+    .mf-zone__count::before {
+      content: '';
+      width: 0.55rem;
+      height: 0.55rem;
+      border-radius: 50%;
+      background: var(--c);
     }
-    .vp-input {
-      flex: 1;
+    .mf-zone__count--fault {
+      --c: var(--theme-color-alarm);
     }
-    .vp-name:hover {
-      background: var(--theme-color-1);
+    .mf-zone__count--stop {
+      --c: var(--theme-color-warning);
+    }
+    .mf-zone__count--production {
+      --c: var(--theme-color-success);
+    }
+    .mf-zone__count--offline {
+      --c: var(--theme-color-neutral);
+    }
+    /* The tools of the floor take the pointer through what floats over it. */
+    .viewport--layout .mf-label,
+    .viewport--zones .mf-label {
+      pointer-events: none !important;
+    }
+    /* While symbols are laid out, the names of the zones are only read. */
+    .viewport--layout .mf-zone {
+      pointer-events: none;
     }
     .drawer {
       position: relative;
@@ -2880,20 +3735,6 @@ function viewStyles() {
     .muted {
       color: var(--theme-color-soft-text);
     }
-    .mf-dot {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 0.8rem;
-      height: 0.8rem;
-      border-radius: 50%;
-      background: var(--mf-state, var(--theme-color-primary));
-      border: 2px solid color-mix(in srgb, var(--mf-state, var(--theme-color-primary)) 35%, #fff);
-      box-shadow: 0 0 6px rgba(0, 0, 0, 0.6);
-      pointer-events: auto;
-      cursor: pointer;
-      z-index: 6;
-    }
     .mf-leader {
       position: absolute;
       top: 0;
@@ -2913,137 +3754,33 @@ function viewStyles() {
       opacity: 1;
       z-index: 8;
     }
+    /* A machine's tag (label-manager.ts): its name, edged in the colour of its state; read and tapped only. */
     .mf-label {
       position: absolute;
       top: 0;
       left: 0;
       box-sizing: border-box;
-      /* A bubble sized by hand sets its own width and height (label-manager.ts); its text keeps its size. */
-      width: var(--mf-bubble-w, 13.194em);
-      height: var(--mf-bubble-h, auto);
+      max-width: 14em;
       pointer-events: auto;
       cursor: pointer;
       z-index: 7;
       background: color-mix(in srgb, var(--theme-color-1) 86%, transparent);
-      border: 1px solid var(--mf-state, var(--theme-color-primary));
-      border-left: 3px solid var(--mf-state, var(--theme-color-primary));
+      border: 1px solid color-mix(in srgb, var(--mf-state, var(--theme-color-primary)) 60%, transparent);
+      border-left: 4px solid var(--mf-state, var(--theme-color-primary));
       border-radius: var(--theme-default-border-radius);
-      padding: 0.625em 0.764em;
-      /* One third larger than the first 0.72rem (#59), the same for every bubble: resizing a bubble
-       * changes its box, never its text. */
-      font-size: 0.96rem;
+      padding: 0.2em 0.6em;
+      font-size: 0.875rem;
+      font-weight: 600;
       line-height: 1.35;
+      white-space: nowrap;
       overflow: hidden;
+      text-overflow: ellipsis;
       color: var(--theme-color-std-text);
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
-      display: flex;
-      flex-direction: column;
-      gap: 0.417em;
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
     }
-    .mf-label__name {
-      flex-shrink: 0;
-      font-weight: 600;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .mf-label__lines {
-      display: flex;
-      flex-direction: column;
-      /* A bubble lower than its lines hides the last ones whole, never squashed nor cut in half (#371): a line that
-       * does not fit wraps into a next column, pushed out of sight by a column gap as wide as the bubble. */
-      flex-wrap: wrap;
-      align-items: flex-start;
-      row-gap: 0.417em;
-      column-gap: 100%;
-      width: 100%;
-      min-height: 0;
-      overflow: hidden;
-    }
-    .mf-label__lines > * {
-      flex-shrink: 0;
-      max-width: 100%;
-    }
-    .mf-label__badge:not(:empty) {
-      align-self: flex-start;
-      padding: 0.139em 0.625em;
-      border-radius: 0.972em;
-      font-size: 0.944em;
-      font-weight: 600;
-      color: var(--mf-state, var(--theme-color-primary));
-      border: 1px solid var(--mf-state, var(--theme-color-primary));
-      background: color-mix(in srgb, var(--mf-state) 16%, transparent);
-    }
-    .mf-label__to-place {
-      align-self: flex-start;
-      padding: 0.139em 0.625em;
-      border-radius: 0.417em;
-      font-size: 0.944em;
-      font-weight: 700;
-      color: var(--theme-color-std-text);
-      border: 1px dashed var(--theme-color-warning);
-      background: color-mix(in srgb, var(--theme-color-warning) 22%, transparent);
-    }
-    .mf-dot--to-place {
-      outline: 2px dashed var(--theme-color-warning);
-      outline-offset: 2px;
-    }
-    .mf-label__cause:not(:empty) {
-      font-size: 0.917em;
-      font-weight: 600;
-      color: var(--mf-state, var(--theme-color-std-text));
-      max-width: 100%;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .mf-label__kpi-line {
-      color: var(--theme-color-soft-text);
-      font-variant-numeric: tabular-nums;
-      max-width: 100%;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .mf-label__trs:not(:empty) {
-      align-self: flex-start;
-      padding: 0.139em 0.625em;
-      border-radius: 0.417em;
-      font-size: 1em;
-      font-weight: 700;
-      letter-spacing: 0.02em;
-      color: var(--theme-color-std-text);
-      background: color-mix(in srgb, var(--mf-trs, var(--theme-color-primary)) 22%, transparent);
-      border: 1px solid var(--mf-trs, var(--theme-color-primary));
-    }
-    .mf-label__prod-line {
-      align-self: stretch;
-      padding: 0.278em 0.556em;
-      border-left: 2px solid var(--theme-color-primary);
-      border-radius: 0.278em;
-      background: color-mix(in srgb, var(--theme-color-primary) 14%, transparent);
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .mf-label--dot {
-      width: 0.7rem;
-      height: 0.7rem;
-      padding: 0;
-      gap: 0;
-      border-radius: 50%;
-      background: var(--mf-state, var(--theme-color-primary));
-      border: none;
-    }
-    .mf-label--dot .mf-label__name,
-    .mf-label--dot .mf-label__badge,
-    .mf-label--dot .mf-label__trs,
-    .mf-label--dot .mf-label__cause,
-    .mf-label--dot .mf-label__prod,
-    .mf-label--dot .mf-label__kpi {
-      display: none;
+    .mf-label--to-place {
+      border-style: dashed;
+      border-color: var(--theme-color-warning);
     }
   `;
 }

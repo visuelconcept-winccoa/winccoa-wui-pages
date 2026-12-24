@@ -4,7 +4,7 @@
 /**
  * Modal dialog to edit one machine: identity + geometry, the state-datapoint
  * binding (with a selectable state mapping), its parameters, each bound to a
- * datapoint, and what its bubble and popup show (at most MAX_SHOWN lines each).
+ * datapoint, and what its popup and its dashboard show (at most MAX_SHOWN lines each).
  */
 import type { OaRxJsApi } from '@etm-professional-control/oa-rx-js-api';
 import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
@@ -45,8 +45,6 @@ import {
   type MachineProcess,
   type MachineType,
   type PortiqueSize,
-  placeFromMarker,
-  type PlacementMarker,
   type StateMapping,
   type TrsThresholds,
   type TrsWindow
@@ -62,7 +60,6 @@ import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang
 import { MSG, localize, localizeDir, linkFallbackMsg, dashboardLinksHintMsg, machineTypeLabel } from '../i18n.js';
 import { nameTaken } from '../symbol-names.js';
 import { dashboardTicks, isProcessSlot, type DashboardDisplayEntry } from '../dashboard-lines.js';
-import { SYMBOL_SCALE_MAX, SYMBOL_SCALE_MIN, storedScale, symbolScale, type ScaledMachineDef } from '../symbol-scale.js';
 
 interface IxValueEvent {
   detail: string | number;
@@ -124,14 +121,14 @@ export class MfMachineDialog extends LitElement {
   @property({ attribute: false }) siblings: ReadonlyArray<{ id: string; name: string }> = [];
   @property({ attribute: false }) mappings: StateMapping[] = [];
   @property({ attribute: false }) thresholds: TrsThresholds[] = [];
-  /** Placement markers of the atelier, to place the machine from one (SDS 2.2 SL-IMP-02). */
-  @property({ attribute: false }) markers: PlacementMarker[] = [];
   @property({ attribute: false }) glbResources: GlbResource[] = [];
   @property({ attribute: false }) billboardResources: GlbResource[] = [];
   @property({ attribute: false }) dashboards: DashboardOption[] = [];
   /** Assets from the Asset Lifecycle Intelligence module, for the État-tab link. */
   @property({ attribute: false }) aliAssets: AliAssetInfo[] = [];
   @property({ attribute: false }) store: FleetStore | null = null;
+  /** The tab it opens on (index in TAB_LABELS). */
+  @property({ attribute: false }) startTab = 0;
   /** When false, the dialog is view-only: saving is disabled. */
   @property({ type: Boolean }) canEdit = true;
   /** WinCC OA API, to show each parameter's current value in the Parameters tab; none → '—'. */
@@ -286,7 +283,7 @@ export class MfMachineDialog extends LitElement {
   protected override willUpdate(changed: PropertyValues): void {
     if (changed.has('machine') && this.machine && this.working?.id !== this.machine.id) {
       this.working = structuredClone(this.machine);
-      this.tab = 0;
+      this.tab = this.startTab;
       this.iconPickerRow = -1;
       this.archiveStatus = new Map();
     }
@@ -528,7 +525,6 @@ export class MfMachineDialog extends LitElement {
       type: 'TRS',
       window: DEFAULT_TRS_WINDOW,
       refreshMin: DEFAULT_TRS_REFRESH_MIN,
-      showInBubble: (this.working.kpiCalcs ?? []).length === 0,
       showInPopup: true,
       archive: true
     };
@@ -589,7 +585,6 @@ export class MfMachineDialog extends LitElement {
           .value=${(m.cardTags ?? []).join(', ')}
           @valueChange=${(e: IxValueEvent) => this.patchCardTags(String(e.detail))}
         ></ix-input>
-        ${this.renderMarker()}
         <div class="grid3">
           <ix-number-input
             label="X"
@@ -629,18 +624,8 @@ export class MfMachineDialog extends LitElement {
           .value=${String(rotation)}
           @valueChange=${(e: IxValueEvent) => this.patch({ rotationY: Number(e.detail) })}
         >
-          ${ROTATIONS.map((r) => html`<ix-select-item label=${`${r}°`} value=${String(r)}></ix-select-item>`)}
+          ${[...new Set([...ROTATIONS, rotation])].sort((a, b) => a - b).map((r) => html`<ix-select-item label=${`${r}°`} value=${String(r)}></ix-select-item>`)}
         </ix-select>
-        <ix-number-input
-          label=${localize(MSG.machineDialog.scaleLabel)}
-          helper-text=${localize(MSG.machineDialog.scaleHint)}
-          min=${SYMBOL_SCALE_MIN}
-          max=${SYMBOL_SCALE_MAX}
-          step="0.1"
-          .value=${symbolScale(m as ScaledMachineDef)}
-          @valueChange=${(e: IxValueEvent) =>
-            this.patch({ symbolScale: storedScale(Number(e.detail)) } as Partial<ScaledMachineDef>)}
-        ></ix-number-input>
         <div class="color-field">
           <span class="color-label">${localizeDir(MSG.machineDialog.colour)}</span>
           <div class="color-controls">
@@ -663,6 +648,9 @@ export class MfMachineDialog extends LitElement {
       ${this.labeledToggle(localize(MSG.machineDialog.showInScene), !m.hidden, (v) =>
         this.patch({ hidden: !v })
       )}
+      ${this.labeledToggle(localize(MSG.machineDialog.showName), m.showName === true, (v) =>
+        this.patch({ showName: v ? true : undefined })
+      )}
     `;
   }
 
@@ -683,7 +671,7 @@ export class MfMachineDialog extends LitElement {
     `;
   }
 
-  /** "Affichage" tab — visibility (bubble / popup) and order for every info item. */
+  /** "Affichage" tab — visibility (popup / dashboard) and order for every info item. */
   private renderDisplay(): TemplateResult {
     const slots = shownSlots(this.working);
     const ticks = dashboardTicks(this.working, slots);
@@ -695,7 +683,6 @@ export class MfMachineDialog extends LitElement {
       </div>
       <div class="disp-row disp-row--head">
         <span class="disp-label">${localizeDir(MSG.machineDialog.colInformation)}</span>
-        <span class="disp-tog">${localizeDir(MSG.machineDialog.colBubble)}<br />${shown.bubble} / ${MAX_SHOWN}</span>
         <span class="disp-tog">${localizeDir(MSG.machineDialog.colPopup)}<br />${shown.popup} / ${MAX_SHOWN}</span>
         <span class="disp-tog">${localizeDir(MSG.machineDialog.colDashboard)}<br />${shown.dashboard} / ${MAX_SHOWN}</span>
         <span class="disp-ord">${localizeDir(MSG.machineDialog.colOrder)}</span>
@@ -708,11 +695,10 @@ export class MfMachineDialog extends LitElement {
     slot: DisplaySlot,
     i: number,
     count: number,
-    shown: { bubble: number; popup: number; dashboard: number },
+    shown: { popup: number; dashboard: number },
     ticks: Map<string, boolean>
   ): TemplateResult {
     // A line not shown yet cannot be ticked once MAX_SHOWN lines are: untick another first.
-    const bubbleFull = !slot.inBubble && shown.bubble >= MAX_SHOWN;
     const popupFull = !slot.inPopup && shown.popup >= MAX_SHOWN;
     const inDashboard = ticks.get(slot.ref) === true;
     const dashboardFull = !inDashboard && shown.dashboard >= MAX_SHOWN;
@@ -722,14 +708,6 @@ export class MfMachineDialog extends LitElement {
         <span class="disp-label">
           ${slot.label}<em class="disp-kind">${DISPLAY_KIND_LABEL[slot.kind]}</em>
         </span>
-        <ix-toggle
-          class="disp-tog"
-          hide-text
-          ?checked=${slot.inBubble}
-          ?disabled=${bubbleFull}
-          title=${bubbleFull ? fullTitle : ''}
-          @checkedChange=${(e: IxCheckedEvent) => this.patchDisplay(slot.ref, { inBubble: e.detail })}
-        ></ix-toggle>
         <ix-toggle
           class="disp-tog"
           hide-text
@@ -779,7 +757,6 @@ export class MfMachineDialog extends LitElement {
     const ticks = dashboardTicks(this.working, slots);
     return slots.map((s) => ({
       ref: s.ref,
-      inBubble: s.inBubble,
       inPopup: s.inPopup,
       ...(ticks.has(s.ref) ? { inDashboard: ticks.get(s.ref) } : {})
     }));
@@ -1078,49 +1055,6 @@ export class MfMachineDialog extends LitElement {
     if (a.mlfb) parts.push(a.mlfb);
     if (a.area) parts.push(a.area);
     return parts.join(' · ');
-  }
-
-  /** Placed from a marker: its choice and the offset, the position following from them. */
-  private renderMarker(): TemplateResult {
-    if (this.markers.length === 0) return html``;
-    const m = this.working;
-    const marker = this.markers.find((k) => k.id === m.markerId);
-    return html`
-      <div class="grid3">
-        <ix-select
-          label=${localize(MSG.markers.placeFrom)}
-          .value=${marker?.id ?? ''}
-          @valueChange=${(e: IxValueEvent) => this.bindMarker(String(e.detail))}
-        >
-          <ix-select-item label=${localize(MSG.markers.noMarker)} value=""></ix-select-item>
-          ${this.markers.map((k) => html`<ix-select-item label=${k.label} value=${k.id}></ix-select-item>`)}
-        </ix-select>
-        ${marker
-          ? html`<ix-number-input
-                label=${localize(MSG.markers.offsetX)}
-                .value=${Math.round((m.x - marker.x) * 10) / 10}
-                @valueChange=${(e: IxValueEvent) => this.patch(placeFromMarker(m, marker, Number(e.detail) || 0, m.z - marker.z))}
-              ></ix-number-input>
-              <ix-number-input
-                label=${localize(MSG.markers.offsetZ)}
-                .value=${Math.round((m.z - marker.z) * 10) / 10}
-                @valueChange=${(e: IxValueEvent) => this.patch(placeFromMarker(m, marker, m.x - marker.x, Number(e.detail) || 0))}
-              ></ix-number-input>`
-          : ''}
-      </div>
-    `;
-  }
-
-  /** Bind the machine to a marker (placed on it, no offset) or free it (position kept). */
-  private bindMarker(id: string): void {
-    const marker = this.markers.find((k) => k.id === id);
-    if (marker) {
-      this.patch(placeFromMarker(this.working, marker, 0, 0));
-    } else {
-      const free = { ...this.working };
-      delete free.markerId;
-      this.working = free;
-    }
   }
 
   private renderProduction(): TemplateResult {
@@ -1464,7 +1398,8 @@ export class MfMachineDialog extends LitElement {
   }
 
   private openMappings(): void {
-    this.dispatchEvent(new CustomEvent('wui:mapping', { bubbles: true, composed: true }));
+    const id = this.working?.stateMappingId;
+    this.dispatchEvent(new CustomEvent('wui:mapping', { detail: { id }, bubbles: true, composed: true }));
   }
 
   /** Empty, or the reason the name is refused: required, and unique in the atelier (#276). */
@@ -1559,7 +1494,7 @@ function extraStyles(): ReturnType<typeof css> {
     }
     .disp-row {
       display: grid;
-      grid-template-columns: 1fr 4rem 4rem 5.5rem 4.5rem;
+      grid-template-columns: 1fr 4rem 5.5rem 4.5rem;
       align-items: center;
       gap: 0.5rem;
       padding: 0.35rem 0.25rem;

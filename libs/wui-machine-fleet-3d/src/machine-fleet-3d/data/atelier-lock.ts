@@ -4,9 +4,9 @@
 /**
  * Several people on the same atelier (winccoa-fra-msp-stma#402).
  *
- * - **One editor at a time.** Edit mode and the placement markers change the atelier itself, saved in one block: the
- *   view takes the atelier's edit lock from the route (backend/fleetLocks.ts) when one of them comes on, renews it
- *   while they stay on, and gives it back when both go off. Refused, it says who holds it. A view that loses its lock
+ * - **One editor at a time.** Edit mode changes the atelier itself, saved in one block: the
+ *   view takes the atelier's edit lock from the route (backend/fleetLocks.ts) when it comes on, renews it
+ *   while it stays on, and gives it back when it goes off. Refused, it says who holds it. A view that loses its lock
  *   (a newer view of the same user took it over, or it was not renewed in time) leaves edit mode and says why.
  * - **The others are told.** Each save carries the atelier's next revision, who saved it and from which open view
  *   (`Atelier.revision`, `updatedBy`, `updatedAt`, `updatedClient`): a view that sees a newer revision saved by another
@@ -103,8 +103,8 @@ export function remoteChange(raw: unknown, baseRevision: number, client: string)
 }
 
 /**
- * The edit lock of one open view of an atelier: taken when edit mode or the markers come on, renewed while one of
- * them stays on, given back when both are off or the view closes; who holds it asked from time to time otherwise.
+ * The edit lock of one open view of an atelier: taken when edit mode comes on, renewed while it
+ * stays on, given back when it is off or the view closes; who holds it asked from time to time otherwise.
  */
 export class AtelierEditLock {
   /** The lock is this view's. */
@@ -125,7 +125,7 @@ export class AtelierEditLock {
     private readonly doFetch: Fetch = fetch
   ) {}
 
-  /** Asked before edit mode or the markers come on: true when this view may edit (held, or nothing to lock). */
+  /** Asked before edit mode comes on: true when this view may edit (held, or nothing to lock). */
   async acquire(): Promise<boolean> {
     if (this.held) return true;
     const r = await requestLock(this.atelierId, 'acquire', this.client, this.doFetch);
@@ -137,7 +137,7 @@ export class AtelierEditLock {
     return r.granted;
   }
 
-  /** Edit mode and markers both off: the lock given back. */
+  /** Edit mode off: the lock given back. */
   async release(keepalive = false): Promise<void> {
     if (!this.held) return;
     this.held = false;

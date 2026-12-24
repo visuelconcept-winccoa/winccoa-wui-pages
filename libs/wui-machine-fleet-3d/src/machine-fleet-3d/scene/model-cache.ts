@@ -43,6 +43,14 @@ export class ModelCache {
     return entry;
   }
 
+  /** Forget (and free) a model whose file changed: the next request loads it again. */
+  forget(key: string): void {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    this.entries.delete(key);
+    void entry.then((model) => model && freeModel(model), () => undefined);
+  }
+
   /** Forget (and free) the models no longer referenced. */
   keepOnly(keys: ReadonlySet<string>): void {
     for (const [key, entry] of this.entries) {
