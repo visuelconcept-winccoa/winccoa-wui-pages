@@ -21,7 +21,9 @@ this guide live in this folder only ([`blender/`](blender/)), not in `libs/`.
 | material named **`mf-accent`** | repaints it with the machine's colour (`MachineDef.color`); each machine gets its own copy of that material only | `model-instance.ts` |
 | empty named **`mf-led`** | adds the state light there: a small emissive cylinder (r 7.5 cm, h 24 cm, axis Y) in the colour of the machine's state (disconnected included) | `model-instance.ts` |
 | animation named **`mf-run`** (else the first one) | plays it in a loop while the machine is producing (`StateDef.running`), paused otherwise, at 30 frames a second; each machine starts at a random time; only the 100 nearest machines in view play it at a time, the others hold their pose | `model-instance.ts`, `scene-controller.ts` |
+| object named **`mf-footprint`** | is not drawn: its box is the model's box — the one clicked, and the one laid out on the floor (the symbol's size, its standard size) — instead of the whole model's; a door that opens, a pipe or a ladder outside it neither counts on the floor nor takes the click of the symbol beside. Without it, the whole model. The atelier may set its own box for the model (edit panel, Symbol tab, « Model box ») | `scene-controller.ts` `placeGlb`, `layout/model-box.ts` |
 | any other animation | offered in the edit panel (Symbol tab, « Animations »), to be played in a state: in a loop, or once then holding its last pose; one gives way to the other in 0.4 s | `model-instance.ts`, `state-animations.ts` |
+| any animation, made to **follow a value** | the atelier may make it follow a datapoint instead (Symbol tab, « Animations following a value »): the value sets the frame — a range from the first frame to the last, the same for every symbol of the model, and each symbol's own datapoint; a new value is reached smoothly (0.2 s). A state no longer plays it | `model-instance.ts`, `value-animations.ts` |
 | other materials, nodes | shown as they are | |
 
 Nothing is required: a GLB without these names shows as it is, still and unrecoloured.
@@ -87,6 +89,18 @@ How to stay in budget and still read well at 10–40 m:
   - keep an action that is not the active one with a **fake user**, or push it to an NLA track: Blender exports
     the actions it can tie to an object;
   - states that last (stopped, not connected) are best left « Still »: an animation there makes the view draw all the time.
+- **animations that follow a value** (a door that opens, a carriage along its rail, a tilt, a lift): one motion from
+  one end to the other — the first frame at the lowest value, the last at the highest —, **linear** interpolation so that
+  the frame is proportional to the value, keys on what that motion moves only. While its value is known, the nodes it
+  moves are its own: `mf-run` or a state's animation may move them too (a welding arc that blinks in `mf-run`, its
+  own `arc` animation from off to full) — they follow the value on a machine that has one, the state's animation on
+  the others. Name it after what it shows (`door`, `carriage`): the edit panel lists it, the
+  atelier sets the range (0–100 % for a door, 0–90° for a tilt…) and each symbol's datapoint.
+- **`mf-footprint`** (optional) — a **box mesh** (a cube scaled to size, any material) around what counts of the
+  machine: its body and what an operator clicks, not a door that opens, a pipe or a ladder that sticks out. Only its
+  box is read: its shape and material do not matter, and the page does not draw it. Keep it on the floor (its bottom at
+  Z = 0 in Blender) unless the machine stands raised. With gltfpack, `-kn` keeps it (without it, gltfpack may merge it
+  into the body).
 - Material names are free otherwise; reusing the example's names (`mf-steel-dark`, `mf-metal`,
   `mf-base`, `mf-rubber`, `mf-glow`, `mf-screen`, `mf-safety`) keeps the ateliers consistent.
 
@@ -170,6 +184,10 @@ family that has no model of its own, `MachineDef.familyGlbUrl`. The reference is
    its absolute path (`/data/dashboard-wc/models/presse.glb`, or any `http(s)://` URL the browser may
    fetch). Cached by the browser, shared by every atelier. Best for a library of standard machines.
 
+A new version of a model imported in the catalogue replaces the file of its resource (catalogue, « Replace the file » on its card):
+its reference stays, so the symbols showing it, and the box and animations set for it in the ateliers, are kept. Importing it again
+would make a new resource, the symbols still showing the former one.
+
 Either way the file stays out of the page's bundle and package: a site that uses no model downloads
 none, and a model can be changed without rebuilding the page.
 
@@ -181,6 +199,7 @@ the conventions.
 - [ ] metres, front = −Y in Blender, on the floor;
 - [ ] body = one mesh, moving parts = one mesh each, ≤ 6 materials, ≤ 5 000 triangles;
 - [ ] paint material named `mf-accent`; empty `mf-led` at the signal tower's top;
+- [ ] a box mesh `mf-footprint` around the body, if a part sticks out (a door, a pipe, a ladder);
 - [ ] looping action `mf-run` (if the machine moves);
 - [ ] exported GLB, compressed (gltfpack `-cc` or glbpack), ≤ 15 KB gzip;
 - [ ] checked in a glTF viewer; imported in the catalogue or copied on the web server;

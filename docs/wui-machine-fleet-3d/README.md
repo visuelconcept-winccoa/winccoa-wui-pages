@@ -1,7 +1,7 @@
 # @visuelconcept-winccoa/wui-machine-fleet-3d — source module (Tier hub)
 
 The **Machine Fleet 3D** hub page (`/fleet-3d`): a **three.js** 3D fleet view with
-per-machine **state/KPI bubbles**, a **stop-cause catalog**, a contextual machine
+a per-machine **detail panel** (optional name tags), a **stop-cause catalog**, a contextual machine
 dashboard (**gauge cards + Gantt + alarms + Pareto**), and an **AI assistant**
 (`/api/ai` bridge).
 Deploys two managers: **`kpiCalc`** (registered `always`), which records each symbol's state and stop

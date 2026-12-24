@@ -15,17 +15,21 @@
  * machine in view plays its run animation. An idle view draws nothing. The sun's shadow map is
  * framed on the building and its machines, and drawn again only when the scene or the building
  * fade changed — not for the animations. A frame that only advances the animations leaves the
- * bubbles where they are. The machines' matrices are composed once, where they are placed
+ * tags where they are. The machines' matrices are composed once, where they are placed
  * (`render-budget.ts`); only the ANIM_BUDGET nearest machines in view animate.
  */
 import {
   Box3,
+  BoxGeometry,
   Color,
   DirectionalLight,
+  EdgesGeometry,
   Fog,
   Frustum,
   Group,
   HemisphereLight,
+  LineBasicMaterial,
+  LineSegments,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
@@ -38,6 +42,7 @@ import {
   PerspectiveCamera,
   PointLight,
   Quaternion,
+  Ray,
   Raycaster,
   SRGBColorSpace,
   Scene,
@@ -51,24 +56,26 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
-  BUILTIN_STATES,
   DEFAULT_BUILDING,
-  DEFAULT_STATE_COLOR_MAP,
-  UNKNOWN_STATE_COLOR,
-  isDisconnected,
+  DEFAULT_STATE_MAPPINGS,
+  machineMapping,
+  machineStateLook,
   type AccentConfig,
   type BuildingConfig,
   type Kpi,
+  type FloorMarks,
   type Machine,
   type MachineDef,
   type MachineState,
-  type PlacementMarker,
+  type ModelBox,
+  type ModelBoxes,
   type StateAnimation,
-  type StateColorKey,
-  type StateDef,
+  type ValueAnimation,
+  type StateMapping,
   type Zone
 } from '../types.js';
 import { modelRef } from '../state-animations.js';
+import { clipProgresses } from '../value-animations.js';
 import { AmbientOcclusion } from './ambient-occlusion.js';
 import { BuildingBuilder } from './building-builder.js';
 import { BuildingFade } from './building-fade.js';
@@ -77,9 +84,7 @@ import { disposeObject } from './dispose.js';
 import { ModelCache, type LoadedModel } from './model-cache.js';
 import { ModelInstance } from './model-instance.js';
 import { type Candidate, freezeMatrices, nearestFirst } from './render-budget.js';
-import { LabelManager, type BubblePatch } from './label-manager.js';
-import type { PersonalBubble } from '@visuelconcept-winccoa/wui-fleet-core/bubble-prefs.js';
-import { MarkerPins } from './marker-pins.js';
+import { LabelManager } from './label-manager.js';
 import { MachineMaterials } from './machine-materials.js';
 import { BILLBOARD_CHILD, applyBillboardTexture, buildMachine } from './machine-factory.js';
 import { OrbitController, type ViewPreset } from './orbit-controller.js';
@@ -87,8 +92,11 @@ import { OUTLINE_LAYER, SelectionOutline } from './selection-outline.js';
 import { CloseUp, frontDirection, type CameraPose } from './close-up.js';
 import { SkyBackdrop, chosenSky, skyColors, type SkyTokens } from './sky.js';
 import { gridStepOf, layoutGrid, overlapping } from '../layout/geometry.js';
-import { modelOrigin, modelScale, positionAt, standardFootprint, symbolRect, type NativeSize } from '../layout/footprint.js';
+import { modelOrigin, modelScale, positionAt, standardFootprint, symbolRect } from '../layout/footprint.js';
+import { FOOTPRINT_NODE, boxOf, chosenBounds, type ModelBounds, type ModelBoxSource } from '../layout/model-box.js';
 import { LayoutOverlay, type LayoutTokens } from './layout-overlay.js';
+import { AlertMarks, type AlertMark } from './alert-marks.js';
+import { isMarked, markStarts, type MarkStarts } from '../layout/floor-marks.js';
 import { LayoutTool, type EditTool, type FloorPoint, type LaidSymbol, type LayoutEvents } from './layout-tool.js';
 import { ZoneLabels, type ZoneStats } from './zone-labels.js';
 import {
@@ -101,10 +109,7 @@ import {
 
 const ACCENT_POOL_SIZE = 6;
 const DRAG_THRESHOLD_PX = 5;
-/** A finger held this long on a machine, without moving, shows its bubble as the mouse pointer over it does (#399). */
-const LONG_PRESS_MS = 500;
-/** Margin (px) around a machine's on-screen box that still shows its bubble in hover mode (#56). */
-const HOVER_MARGIN_PX = 16;
+
 /** If the longest GLB dimension exceeds this (metres), assume mm → scale by 0.001. */
 const MM_TO_M_THRESHOLD = 100;
 const MM_TO_M_SCALE = 0.001;
@@ -112,7 +117,7 @@ const MM_TO_M_SCALE = 0.001;
 const ANIM_FPS = 30;
 /** The machines in view that play their run animation at a frame: the nearest ones; the others hold their pose. */
 const ANIM_BUDGET = 100;
-/** Live values (state light, bubbles) are drawn at most this many times a second, however fast they come. */
+/** Live values (state light, tags) are drawn at most this many times a second, however fast they come. */
 const LIVE_FPS = 10;
 /**
  * Sun direction (from the scene to the sun) and its shadow map: 4096² where the GPU takes 8192² textures
@@ -125,6 +130,8 @@ const SHADOW_MAP_SIZE_SMALL = 2048;
 const FOG_DEPTH = 2;
 /** Margin (m) around the building and machines inside the shadow frustum. */
 const SHADOW_MARGIN = 6;
+/** Seconds after the machines are set during which a mark that appears is not new (the first live values arrive). */
+const MARKS_SETTLE_S = 3;
 
 /** What the page tells of the layout: the edit tool and what it works on, the zones, shown or not. */
 export interface LayoutState {
@@ -135,6 +142,8 @@ export interface LayoutState {
   zones: readonly Zone[];
   zonesShown: boolean;
   zoneId: string | null;
+  /** The selected zone as typed in the panel over another one, not saved: drawn refused instead of the saved one. */
+  zoneDraft: Zone | null;
   /** The symbols selected together, the one of the panel included. */
   selection: ReadonlySet<string>;
 }
@@ -160,13 +169,17 @@ export class SceneController {
   private readonly instances = new Map<string, ModelInstance>();
   private sun: DirectionalLight | null = null;
   private envMap: Texture | null = null;
-  /** States of the atelier: the LED colour and whether a GLB machine plays its run animation. */
-  private stateDefs: StateDef[] = BUILTIN_STATES;
-  private stateColors: Record<StateColorKey, string> = DEFAULT_STATE_COLOR_MAP;
+  /**
+   * The atelier's state mappings: each machine's own gives its LED colour, whether a GLB machine plays its run
+   * animation, its floor mark and its tag's colour (machineStateLook).
+   */
+  private mappings: readonly StateMapping[] = DEFAULT_STATE_MAPPINGS;
   /** The animation the atelier chose for a machine in a state. */
   private stateAnimation: (machine: MachineDef, state: string) => StateAnimation | undefined = () => undefined;
+  /** The animations of a GLB machine's model that follow a value (`Atelier.valueAnimations`), by name. */
+  private valueAnimation: (machine: MachineDef) => Record<string, ValueAnimation> = () => ({});
   /**
-   * On-demand rendering: a frame is due, the shadow map is due, the bubbles and lights are due (not for an
+   * On-demand rendering: a frame is due, the shadow map is due, the tags and lights are due (not for an
    * animation step), live values arrived and when they were last drawn, the last animation step, the last camera pose.
    */
   private dirty = true;
@@ -199,22 +212,42 @@ export class SceneController {
   private buildingGroup: Group | null = null;
   private roofGroup: Group | null = null;
   private machinesGroup = new Group();
-  /** The model of each symbol as built, neither scaled nor turned (footprint.ts), by machine id. */
-  private readonly natives = new Map<string, NativeSize>();
+  /** The box of each symbol's model that counts, as built, neither scaled nor turned (model-box.ts), by machine id. */
+  private readonly natives = new Map<string, ModelBounds>();
+  /** What each symbol's model measures by itself — its `mf-footprint`, its whole — and the GLB it is (`ref`), by machine id. */
+  private readonly built = new Map<string, { model: ModelBounds; glb: ModelBounds | null; ref?: string }>();
+  /** The atelier's boxes of its GLB models, by model reference. */
+  private modelBoxes: ModelBoxes = {};
+  /** The box of the symbol selected in edit mode: what of its model is clicked and laid out. */
+  private readonly boxLines = new LineSegments(
+    new EdgesGeometry(new BoxGeometry(1, 1, 1)),
+    new LineBasicMaterial({ transparent: true, opacity: 0.9, depthTest: false })
+  );
+  /** The machines in alert marked on the floor (alert-marks.ts), which ones (`floorMarks`), and since when each mark is shown. */
+  private readonly marks = new AlertMarks();
+  private floorMarks: FloorMarks | undefined;
+  private markStarts: MarkStarts = new Map();
+  private marksDirty = true;
+  /** When the machines were set (seconds): the marks that appear in the next moments are not new, the view just opened. */
+  private marksFrom = 0;
+  private readonly pickBox = new Box3();
+  private readonly pickRay = new Ray();
+  private readonly pickInverse = new Matrix4();
+  private readonly pickPoint = new Vector3();
+  private readonly pickCentre = new Vector3();
+  private readonly pickSize = new Vector3();
   /** The floor's zones, grid and footprints, and what the pointer does with them in edit mode. */
   private readonly floor = new LayoutOverlay();
   private readonly zoneLabels: ZoneLabels;
   private readonly tool: LayoutTool;
   private layout: LayoutState = {
-    tool: 'select', snap: true, gridStep: 1, zones: [], zonesShown: true, zoneId: null, selection: new Set()
+    tool: 'select', snap: true, gridStep: 1, zones: [], zonesShown: true, zoneId: null, zoneDraft: null, selection: new Set()
   };
   /** The floor is to be drawn again; the metres a pixel showed when it last was. */
   private floorDirty = true;
   private floorPixel = 0;
   /** The symbol of the panel's tray being placed: shown, the others to be placed are not. */
   private placing: string | null = null;
-  /** Placement markers of an atelier laid out before the zones (HTML overlay), shown with the zones tool. */
-  private readonly pins: MarkerPins;
   private machines: Machine[] = [];
   /** Machines left out by the filter bar (kept across setMachines), and those not shown for any reason. */
   private filteredOut: ReadonlySet<string> = new Set();
@@ -231,15 +264,8 @@ export class SceneController {
   private downY = 0;
   /** The press under way is the camera's: one the layout took (layout-tool.ts) ends in no click here. */
   private pressed = false;
-  /** A finger held on the canvas in hover mode: what it shows once held long enough (#399). */
-  private press: { timer: number; x: number; y: number; e: PointerEvent } | null = null;
 
   private editMode = false;
-  /** Bubbles on hover only (#56), and a pick pending for the next frame. */
-  private hoverMode = false;
-  private hoverPending = false;
-  private readonly hoverBox = new Box3();
-  private readonly hoverCorner = new Vector3();
   private readonly dragPlane = new Plane(new Vector3(0, 1, 0), 0);
   private readonly dragPoint = new Vector3();
 
@@ -279,14 +305,17 @@ export class SceneController {
     this.gltfLoader.setMeshoptDecoder(MeshoptDecoder);
 
     this.orbit = new OrbitController(this.camera, canvas);
-    // The wheel over a bubble, a dot or a pin zooms too.
+    // The wheel over a tag zooms too.
     this.orbit.addWheelSurface(overlay);
     this.labels = new LabelManager(overlay, onSelect);
-    this.labels.onRedraw = this.invalidateView;
     this.labels.onDoubleClick = (id) => this.toggleCloseUp(id);
-    this.pins = new MarkerPins(overlay);
     this.zoneLabels = new ZoneLabels(overlay);
     this.scene.add(this.floor.group);
+    this.boxLines.matrixAutoUpdate = false;
+    this.boxLines.visible = false;
+    this.boxLines.renderOrder = 10;
+    this.scene.add(this.boxLines);
+    this.scene.add(this.marks.mesh);
     this.tool = new LayoutTool(
       {
         canvas,
@@ -305,7 +334,7 @@ export class SceneController {
     canvas.addEventListener('click', this.onCanvasClick);
     canvas.addEventListener('dblclick', this.onCanvasDoubleClick);
     // Anything the pointer, the wheel or the keyboard does over the view may change what it shows
-    // (orbit, bubble dragged or hovered, pins…): draw the next frame.
+    // (orbit, tag hovered…): draw the next frame.
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown'] as const) {
       host.addEventListener(type, this.invalidateView, { passive: true });
     }
@@ -338,8 +367,8 @@ export class SceneController {
     this.roofGroup.visible = roofVisible;
     freezeMatrices(this.buildingGroup);
     this.scene.add(this.buildingGroup);
-    // Feed the building footprint to the label layout so bubbles are kept
-    // outside the building's projected silhouette (centred at the origin).
+    // Feed the building footprint to the label layout : beyond a distance
+    // from its size, the tags give way to their dots (centred at the origin).
     this.labels.setBuildingBounds({
       x1: -this.cfg.length / 2,
       x2: this.cfg.length / 2,
@@ -381,12 +410,6 @@ export class SceneController {
     if (this.buildingGroup && this.cfg.roofType === 'shed') this.setBuilding(this.cfg);
     // After the rebuild: the former building no longer uses the former kit.
     if (old) disposeBuildingKit(old);
-  }
-
-  /** The placement markers of an atelier laid out before the zones, drawn as location pins with the zones tool. */
-  setMarkers(markers: readonly PlacementMarker[]): void {
-    this.pins.setMarkers(markers);
-    this.invalidate();
   }
 
   // --- layout: zones, grid, footprints ----------------------------------------
@@ -431,6 +454,7 @@ export class SceneController {
   /** The iX theme's colours of the grid and the footprints, as the page resolves them. */
   setLayoutTheme(tokens: LayoutTokens): void {
     this.floor.setTokens(tokens);
+    this.boxLines.material.color.setStyle(tokens.primary);
     this.redrawFloor(false);
   }
 
@@ -492,8 +516,78 @@ export class SceneController {
     );
   }
 
-  private native(m: Machine): NativeSize {
-    return this.natives.get(m.id) ?? { w: m.w, d: m.d, cx: 0, cz: 0 };
+  private native(m: Machine): ModelBounds {
+    return this.natives.get(m.id) ?? { w: m.w, d: m.d, cx: 0, cz: 0, y: 0, h: m.topY };
+  }
+
+  /**
+   * What a symbol's model measures by itself (`model`: whole; `glb`: its `mf-footprint`, `ref`: the GLB it is), kept;
+   * the box that counts, the atelier's for that GLB first.
+   */
+  private measured(id: string, model: ModelBounds, glb: ModelBounds | null, ref?: string): ModelBounds {
+    this.built.set(id, { model, glb, ref });
+    const { bounds } = chosenBounds(ref ? this.modelBoxes[ref] : undefined, glb, model);
+    this.natives.set(id, bounds);
+    return bounds;
+  }
+
+  /** The atelier's boxes of its GLB models: the symbols showing one that changed are set again, none is rebuilt. */
+  setModelBoxes(boxes: ModelBoxes): void {
+    if (boxes === this.modelBoxes) return;
+    this.modelBoxes = boxes;
+    let moved = false;
+    for (const m of this.machines) {
+      const built = this.built.get(m.id);
+      if (!built?.ref) continue;
+      const before = this.natives.get(m.id);
+      const after = this.measured(m.id, built.model, built.glb, built.ref);
+      if (JSON.stringify(before) === JSON.stringify(after)) continue;
+      this.pose(m);
+      moved = true;
+    }
+    if (!moved) return;
+    this.fitShadow();
+    this.redrawFloor(true);
+  }
+
+  /** The box of a symbol's GLB model as the edit panel shows it: the one that counts, and where it comes from; null until its GLB is shown. */
+  modelBoxOf(id: string): { box: ModelBox; source: ModelBoxSource } | null {
+    const built = this.built.get(id);
+    if (!built?.ref) return null;
+    const { bounds, source } = chosenBounds(this.modelBoxes[built.ref], built.glb, built.model);
+    return { box: boxOf(bounds), source };
+  }
+
+  /** A machine's box in its own frame, into {@link pickBox}: a billboard's is square, its card turning to face the camera. */
+  private localBox(m: Machine): Box3 {
+    const b = this.native(m);
+    const side = Math.max(b.w, b.d);
+    const [w, d] = m.type === 'billboard' ? [side, side] : [b.w, b.d];
+    this.pickBox.min.set(b.cx - w / 2, b.y, b.cz - d / 2);
+    this.pickBox.max.set(b.cx + w / 2, b.y + b.h, b.cz + d / 2);
+    return this.pickBox;
+  }
+
+  /** How far along a ray it meets a machine's box; null: it does not. */
+  private boxHit(m: Machine, ray: Ray): number | null {
+    const box = this.localBox(m);
+    m.mesh.updateWorldMatrix(true, false);
+    this.pickRay.copy(ray).applyMatrix4(this.pickInverse.copy(m.mesh.matrixWorld).invert());
+    const hit = this.pickRay.intersectBox(box, this.pickPoint);
+    return hit ? hit.applyMatrix4(m.mesh.matrixWorld).distanceTo(ray.origin) : null;
+  }
+
+  /** The box of the symbol selected in edit mode, drawn over it. */
+  private placeBoxLines(): void {
+    const m = this.editMode && this.selectedId ? this.getMachine(this.selectedId) : undefined;
+    this.boxLines.visible = m?.mesh.visible === true;
+    if (!m || !this.boxLines.visible) return;
+    const box = this.localBox(m);
+    m.mesh.updateWorldMatrix(true, false);
+    this.boxLines.matrix
+      .compose(box.getCenter(this.pickCentre), this.boxLines.quaternion, box.getSize(this.pickSize))
+      .premultiply(m.mesh.matrixWorld);
+    this.boxLines.matrixWorldNeedsUpdate = true;
   }
 
   private moveTo(id: string, centre: FloorPoint): FloorPoint {
@@ -511,6 +605,7 @@ export class SceneController {
   }
 
   private redrawFloor(moved: boolean): void {
+    this.marksDirty = true;
     // A tray symbol given up goes back to the tray.
     if (moved && this.placing && !this.tool.carrying && this.getMachine(this.placing)?.toPlace) {
       this.placing = null;
@@ -524,7 +619,6 @@ export class SceneController {
   private showZones(): void {
     const { tool, zonesShown } = this.layout;
     this.zoneLabels.setVisible(zonesShown || (this.editMode && tool === 'zones'));
-    this.pins.setVisible(this.editMode && tool === 'zones');
   }
 
   /** The metres one pixel of the screen shows (at the point looked at, in perspective). */
@@ -540,16 +634,19 @@ export class SceneController {
     if (!this.floorDirty && Math.abs(pixel / this.floorPixel - 1) < 0.05) return;
     this.floorDirty = false;
     this.floorPixel = pixel;
-    const { tool, zonesShown, zoneId, selection } = this.layout;
+    const { tool, zonesShown, zoneId, zoneDraft, selection } = this.layout;
     const laying = this.editMode && (tool === 'layout' || this.tool.carrying);
     const gridOn = this.editMode && (tool !== 'select' || this.tool.carrying);
     const symbols = laying || (this.editMode && selection.size > 1) ? this.laidSymbols().filter((k) => k.shown && (!k.toPlace || k.id === this.placing)) : [];
+    // A gesture going on draws what it holds: the zone typed in the panel waits for it to end.
+    const typed = this.editMode && tool === 'zones' && !this.tool.carrying && !this.tool.draft ? zoneDraft : null;
+    const zones = zonesShown || (this.editMode && tool === 'zones') ? this.tool.shownZones() : [];
     this.floor.draw({
       building: this.cfg,
       grid: gridOn ? this.tool.grid : null,
-      zones: zonesShown || (this.editMode && tool === 'zones') ? this.tool.shownZones() : [],
+      zones: typed ? zones.map((k) => (k.id === typed.id ? typed : k)) : zones,
       zoneId: this.editMode && tool === 'zones' ? zoneId : null,
-      refused: this.tool.refused,
+      refused: this.tool.refused || typed !== null,
       symbols: laying ? symbols : symbols.filter((k) => selection.has(k.id)),
       selected: selection,
       overlaps: laying ? overlapping(symbols) : new Set(),
@@ -559,47 +656,18 @@ export class SceneController {
     });
   }
 
-  /** A bubble moved or resized by hand in edit mode (`null`: back to automatic, #59). */
-  /** A bubble moved or resized by hand: the atelier's (edit mode) or, `personal`, the viewer's own (#400). */
-  setOnBubbleEdit(fn: (id: string, patch: BubblePatch, personal: boolean) => void): void {
-    this.labels.onBubbleEdit = fn;
-  }
-
-  /** The viewer's own bubbles (winccoa-fra-msp-stma#400), shown outside edit mode; `editable`: they may move them. */
-  setPersonalBubbles(bubbles: Readonly<Record<string, PersonalBubble>>, editable: boolean): void {
-    this.labels.setPersonalBubbles(bubbles, editable);
-    this.invalidate();
-  }
-
-  /**
-   * Hover mode (#56): a machine's bubble shows only while the pointer is over the machine — its
-   * 3D model and a margin around it on screen — or over its dot or bubble.
-   */
-  setBubblesOnHover(on: boolean): void {
-    if (on === this.hoverMode) return;
-    this.hoverMode = on;
-    this.labels.setHoverMode(on);
-    if (on) {
-      this.canvas.addEventListener('pointermove', this.onHoverMove);
-      this.canvas.addEventListener('pointerleave', this.onHoverLeave);
-    } else {
-      this.canvas.removeEventListener('pointermove', this.onHoverMove);
-      this.canvas.removeEventListener('pointerleave', this.onHoverLeave);
-      this.labels.setHovered(null);
-    }
-    this.invalidate();
-  }
-
   setMachines(defs: MachineDef[]): void {
     this.scene.remove(this.machinesGroup);
     for (const instance of this.instances.values()) instance.dispose();
     this.instances.clear();
     this.natives.clear();
+    this.built.clear();
     disposeObject(this.machinesGroup);
     this.machinesGroup = new Group();
     this.machinesGroup.matrixAutoUpdate = false;
     this.scene.add(this.machinesGroup);
     this.machines = defs.map((def) => this.createMachine(def));
+    this.marksFrom = performance.now() / 1000;
     // The models no machine shows any longer are freed.
     this.models.keepOnly(new Set(defs.flatMap((d) => [d.glbUrl, d.familyGlbUrl].filter((r): r is string => Boolean(r)))));
     this.labels.setMachines(this.machines);
@@ -625,6 +693,15 @@ export class SceneController {
     this.redrawFloor(true);
   }
 
+  /** A resource whose file was replaced (graphics catalogue): the symbols showing it are built again from the new file. */
+  reloadResource(ref: string): void {
+    const showing = this.machines.filter((m) => modelRef(m) === ref || (m.type === 'billboard' && m.billboardUrl === ref));
+    if (showing.length === 0) return;
+    // The former model is freed after this turn, once every machine showing it has been rebuilt.
+    this.models.forget(ref);
+    for (const m of showing) this.replaceMachine(m);
+  }
+
   setRoofVisible(visible: boolean): void {
     if (this.roofGroup) this.roofGroup.visible = visible;
     this.invalidate(true);
@@ -635,12 +712,7 @@ export class SceneController {
     this.invalidate();
   }
 
-  setAlertOnly(on: boolean): void {
-    this.labels.setAlertOnly(on);
-    this.invalidate();
-  }
-
-  /** Hide the machines left out by the filter bar (mesh, bubble, picking); the others show again. */
+  /** Hide the machines left out by the filter bar (mesh, tag, picking); the others show again. */
   setFilteredOut(ids: ReadonlySet<string>): void {
     this.filteredOut = ids;
     this.applyLeftOut();
@@ -658,22 +730,46 @@ export class SceneController {
     for (const m of this.machines) m.mesh.visible = !m.hidden && !ids.has(m.id);
     this.labels.setFilteredOut(ids);
     this.floorDirty = true;
+    this.marksDirty = true;
     this.invalidate(true);
   }
 
-  /** Set the atelier's states for the labels (state label, producing states) and the GLB machines (LED, animation). */
-  setStateDefs(defs: StateDef[]): void {
-    this.stateDefs = defs;
-    this.labels.setStateDefs(defs);
+  /** The atelier's state mappings (none: the built-in one): each machine is shown with its own. */
+  setStateMappings(mappings: readonly StateMapping[]): void {
+    this.mappings = mappings.length > 0 ? mappings : DEFAULT_STATE_MAPPINGS;
+    this.labels.setLook((m) => machineStateLook(this.mappings, m));
     for (const m of this.machines) this.showState(m);
+    this.marksDirty = true;
     this.invalidate();
   }
 
-  setStateColors(colors: Record<StateColorKey, string>): void {
-    this.stateColors = colors;
-    this.labels.setStateColors(colors);
-    for (const m of this.machines) this.showState(m);
+  /** Which machines are marked on the floor (`DisplayConfig.floorMarks`). */
+  setFloorMarks(mode: FloorMarks | undefined): void {
+    if (mode === this.floorMarks) return;
+    this.floorMarks = mode;
+    this.marksDirty = true;
     this.invalidate();
+  }
+
+  /**
+   * The marks drawn again from the machines' states and rectangles. None in edit mode, where the floor shows the layout
+   * (its overlaps in red too); a hidden or filtered-out machine, or one to place, has none.
+   */
+  private refreshMarks(now: number): void {
+    this.marksDirty = false;
+    const marked = new Map<string, string>();
+    const marks: AlertMark[] = [];
+    if (!this.editMode) {
+      for (const m of this.machines) {
+        if (!m.mesh.visible || m.toPlace) continue;
+        const look = machineStateLook(this.mappings, m);
+        if (!isMarked(this.floorMarks, look.def, look.offline, machineMapping(this.mappings, m).normalState)) continue;
+        marked.set(m.id, m.state);
+        marks.push({ id: m.id, rect: symbolRect(m, this.native(m)), color: look.color });
+      }
+    }
+    this.markStarts = markStarts(this.markStarts, marked, now, now - this.marksFrom > MARKS_SETTLE_S);
+    this.marks.set(marks, this.markStarts);
   }
 
   /** What a GLB machine plays in a state (undefined: its run animation while producing); told again when it changes. */
@@ -687,6 +783,19 @@ export class SceneController {
   async animationsOf(ref: string): Promise<string[]> {
     const model = await this.loadModel(ref)?.catch(() => null);
     return [...new Set(model?.animations.map((a) => a.name) ?? [])];
+  }
+
+  /** The animations of a GLB machine's model that follow a value; told again when they change. */
+  setValueAnimations(of: (machine: MachineDef) => Record<string, ValueAnimation>): void {
+    this.valueAnimation = of;
+    for (const m of this.machines) this.showDrives(m);
+    this.invalidate();
+  }
+
+  /** Set an animation following a value on a machine by hand, to see it (`null`: back to its value). */
+  tryDrive(id: string, clip: string, progress: number | null): void {
+    this.instances.get(id)?.tryDrive(clip, progress);
+    this.invalidate();
   }
 
   /** Play an animation on a machine whatever its state, to see it (`null`: back to its state's). */
@@ -870,6 +979,7 @@ export class SceneController {
       alarmCode?: string | number;
       connected?: boolean;
       tiltAngle?: number;
+      clipValues?: Record<string, number>;
       kpiCalcValues?: Record<string, number>;
       kpiCalcColors?: Record<string, string>;
       aliRiskScore?: number;
@@ -889,6 +999,10 @@ export class SceneController {
         tiltGroup.updateMatrix();
       }
     }
+    if (patch.clipValues !== undefined) {
+      m.clipValues = patch.clipValues;
+      this.showDrives(m);
+    }
     if (patch.state) m.state = patch.state;
     if (patch.kpis) m.kpis = patch.kpis;
     if (patch.stopCause !== undefined) m.stopCause = patch.stopCause;
@@ -904,8 +1018,11 @@ export class SceneController {
     if ('aliRiskLabel' in patch) m.aliRiskLabel = patch.aliRiskLabel;
     if ('aliRiskColor' in patch) m.aliRiskColor = patch.aliRiskColor;
     if ('toPlace' in patch) m.toPlace = patch.toPlace;
-    if (patch.state !== undefined || patch.connected !== undefined) this.showState(m);
-    // A tilted cradle casts another shadow; the rest only changes the bubble and the state light, drawn at LIVE_FPS.
+    if (patch.state !== undefined || patch.connected !== undefined) {
+      this.showState(m);
+      this.marksDirty = true;
+    }
+    // A tilted cradle casts another shadow; the rest only changes the tag and the state light, drawn at LIVE_FPS.
     if (patch.tiltAngle !== undefined) this.invalidate(true);
     else this.liveDirty = true;
   }
@@ -940,7 +1057,6 @@ export class SceneController {
 
   dispose(): void {
     this.disposed = true;
-    this.endPress();
     this.stop();
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown'] as const) {
       this.host.removeEventListener(type, this.invalidateView);
@@ -954,16 +1070,16 @@ export class SceneController {
     this.floor.dispose();
     this.zoneLabels.dispose();
     this.orbit.dispose();
-    this.canvas.removeEventListener('pointermove', this.onHoverMove);
-    this.canvas.removeEventListener('pointerleave', this.onHoverLeave);
     this.labels.dispose();
-    this.pins.dispose();
     if (this.buildingGroup) disposeObject(this.buildingGroup);
     if (this.builder.kit) disposeBuildingKit(this.builder.kit);
     this.builder.kit = null;
     disposeObject(this.machinesGroup);
     this.models.dispose();
     this.outline.dispose();
+    this.boxLines.geometry.dispose();
+    this.marks.dispose();
+    this.boxLines.material.dispose();
     this.ao?.dispose();
     this.sky.dispose();
     this.envMap?.dispose();
@@ -1054,8 +1170,7 @@ export class SceneController {
 
   private createMachine(def: MachineDef): Machine {
     const mesh = buildMachine(def, this.materials);
-    const native = nativeSize(mesh);
-    this.natives.set(def.id, native);
+    const native = this.measured(def.id, nativeSize(mesh), null);
     this.applyPose(mesh, def, native);
     mesh.visible = !def.hidden;
     mesh.userData['machineId'] = def.id;
@@ -1075,7 +1190,7 @@ export class SceneController {
       topY,
       bbox: { x1: def.x - w / 2, x2: def.x + w / 2, z1: def.z - d / 2, z2: def.z + d / 2 },
       focus: { pos: [def.x + 15, 15, def.z + 15], target: [def.x, 2, def.z] },
-      suppressLabel: def.hidden ?? false,
+      suppressLabel: def.hidden === true || def.showName !== true,
       accentConfig: this.accentConfigFor(def)
     };
     // Not imported in the project, the model of its family leaves the machine its procedural model.
@@ -1086,7 +1201,7 @@ export class SceneController {
   }
 
   /** Where the model stands, how it is turned and its size, from the symbol's settings (footprint.ts). */
-  private applyPose(mesh: Object3D, def: MachineDef, native: NativeSize): void {
+  private applyPose(mesh: Object3D, def: MachineDef, native: ModelBounds): void {
     const origin = modelOrigin(def, native);
     mesh.position.set(origin.x, def.y ?? 0, origin.z);
     mesh.rotation.y = ((def.rotationY ?? 0) * Math.PI) / 180;
@@ -1127,7 +1242,7 @@ export class SceneController {
       (model) => {
         // The machines were rebuilt meanwhile: this one is no longer shown.
         if (!this.machines.includes(machine)) return;
-        if (model) this.placeGlb(machine, model);
+        if (model) this.placeGlb(machine, model, ref);
         else if (fallback) this.swapToFallback(machine); // resource deleted
       },
       keepPlaceholderOnError
@@ -1156,8 +1271,7 @@ export class SceneController {
   private swapToFallback(machine: Machine): void {
     const old = machine.mesh;
     const fresh = buildMachine({ ...machine, type: 'cabinet' }, this.materials);
-    const native = nativeSize(fresh);
-    this.natives.set(machine.id, native);
+    const native = this.measured(machine.id, nativeSize(fresh), null);
     this.applyPose(fresh, machine, native);
     fresh.visible = old.visible;
     fresh.userData['machineId'] = machine.id;
@@ -1172,7 +1286,7 @@ export class SceneController {
   }
 
   // eslint-disable-next-line max-lines-per-function -- 1:1 port of the prototype's GLB normalisation
-  private placeGlb(machine: Machine, model: LoadedModel): void {
+  private placeGlb(machine: Machine, model: LoadedModel, ref: string): void {
     const instance = new ModelInstance(model, machine.color);
     const root = instance.root;
     // Auto-scale mm → m when the model is modelled in millimetres.
@@ -1181,12 +1295,18 @@ export class SceneController {
       root.scale.setScalar(MM_TO_M_SCALE);
     }
 
+    // The box the model brings (model-box.ts): measured where it stands, then taken out of what is drawn.
+    const footprint = root.getObjectByName(FOOTPRINT_NODE);
+    const footprintBox = footprint ? new Box3().setFromObject(footprint) : null;
+    footprint?.removeFromParent();
+
     // Recentre on X/Z and sit the model on Y = 0.
     const box = new Box3().setFromObject(root);
     const center = box.getCenter(new Vector3());
     root.position.x -= center.x;
     root.position.z -= center.z;
     root.position.y -= box.min.y;
+    footprintBox?.translate(new Vector3(-center.x, -box.min.y, -center.z));
 
     // Shadows + ensure a standard material, preserving vertex colours.
     root.traverse((obj) => {
@@ -1212,8 +1332,7 @@ export class SceneController {
       }
     });
 
-    const native = nativeSize(root);
-    this.natives.set(machine.id, native);
+    const native = this.measured(machine.id, nativeSize(root), footprintBox && !footprintBox.isEmpty() ? boundsOfBox(footprintBox) : null, ref);
     machine.mesh.clear();
     machine.mesh.add(root);
     this.applyPose(machine.mesh, machine, native);
@@ -1221,6 +1340,7 @@ export class SceneController {
     this.instances.get(machine.id)?.dispose();
     this.instances.set(machine.id, instance);
     this.showState(machine);
+    this.showDrives(machine);
     this.measure(machine);
     freezeMatrices(root);
     this.fitShadow();
@@ -1231,11 +1351,16 @@ export class SceneController {
   private showState(machine: Machine): void {
     const instance = this.instances.get(machine.id);
     if (!instance) return;
-    const offline = isDisconnected(machine);
-    const state = offline ? 'disconnected' : machine.state;
-    const color = this.stateColors[state] ?? UNKNOWN_STATE_COLOR;
-    const running = !offline && (this.stateDefs.find((s) => s.key === machine.state)?.running ?? machine.state === 'ok');
-    instance.setState(color, running, this.stateAnimation(machine, state));
+    // Its own mapping's colour and producing states: two mappings may colour one state key differently.
+    const look = machineStateLook(this.mappings, machine);
+    const state = look.offline ? 'disconnected' : machine.state;
+    const running = !look.offline && (look.def?.running ?? machine.state === 'ok');
+    instance.setState(look.color, running, this.stateAnimation(machine, state));
+  }
+
+  /** A GLB machine's animations following a value, where its live values set them. */
+  private showDrives(machine: Machine): void {
+    this.instances.get(machine.id)?.setDrives(clipProgresses(this.valueAnimation(machine), machine.clipValues));
   }
 
   private accentConfigFor(def: MachineDef): AccentConfig | undefined {
@@ -1278,8 +1403,6 @@ export class SceneController {
       if (!this.editMode) this.onSelect(m.id);
       return;
     }
-    // A finger tapping the floor in hover mode puts away the bubble a long press showed (#399).
-    if (this.hoverMode && (e as PointerEvent).pointerType === 'touch') this.labels.setHovered(null);
     if (this.editMode) this.tool.events?.onArea([]);
   }
 
@@ -1307,21 +1430,24 @@ export class SceneController {
     return p && { x: p.x, z: p.z };
   }
 
+  /**
+   * The machine whose box (model-box.ts) the pointer is on, the nearest to the camera — not its triangles: a gap of
+   * the model does not let the click through, a part outside the box does not take it. Hidden or filtered out: none.
+   */
   private machineAt(e: MouseEvent): Machine | undefined {
     this.setPointer(e);
     this.raycaster.setFromCamera(this.pointer, this.activeCamera());
-    const hits = this.raycaster.intersectObjects(this.machinesGroup.children, true);
-    // The raycaster also hits hidden meshes: skip the machines hidden or filtered out.
-    for (const hit of hits) {
-      let obj: Object3D | null = hit.object;
-      while (obj && obj.userData['machineId'] == null) {
-        obj = obj.parent;
+    let best: Machine | undefined;
+    let bestDist = Infinity;
+    for (const m of this.machines) {
+      if (!m.mesh.visible) continue;
+      const dist = this.boxHit(m, this.raycaster.ray);
+      if (dist !== null && dist < bestDist) {
+        bestDist = dist;
+        best = m;
       }
-      if (!obj?.visible) continue;
-      const id = obj.userData['machineId'];
-      return typeof id === 'string' ? this.machines.find((m) => m.id === id) : undefined;
     }
-    return undefined;
+    return best;
   }
 
   /** The camera used for rendering / projection (orthographic in 2D mode). */
@@ -1368,6 +1494,8 @@ export class SceneController {
       for (const instance of moving) instance.advance(dt);
       // The moving parts' shadows are not drawn again: the shadow map stays as it was.
       if (moving.length > 0) this.dirty = true;
+      // A new mark pulses: drawn at the same pace while it does.
+      if (this.marks.pulsing(now / 1000)) this.dirty = true;
     }
     if (this.dirty) this.renderFrame();
   }
@@ -1404,7 +1532,7 @@ export class SceneController {
     return true;
   }
 
-  /** Draw one frame: the building fade, and — unless only the animations moved — the lights, billboards, bubbles and pins. */
+  /** Draw one frame: the building fade, and — unless only the animations moved — the lights, billboards and tags. */
   private renderFrame(): void {
     this.dirty = false;
     const cam = this.activeCamera();
@@ -1423,10 +1551,13 @@ export class SceneController {
       this.updateAccentLights();
       this.faceBillboards();
       this.labels.update(cam, this.host.clientWidth, this.host.clientHeight);
-      this.pins.update(cam, this.host.clientWidth, this.host.clientHeight);
       this.zoneLabels.update(cam, this.host.clientWidth, this.host.clientHeight);
       this.drawFloor();
     }
+    this.placeBoxLines();
+    const seconds = performance.now() / 1000;
+    if (this.marksDirty) this.refreshMarks(seconds);
+    this.marks.setTime(seconds);
     // The occlusion in 3D (perspective camera); the plan (2D) draws straight to the canvas.
     if (this.ao && cam === this.camera) this.ao.render(this.renderer, this.scene, this.camera);
     else this.renderer.render(this.scene, cam);
@@ -1473,108 +1604,15 @@ export class SceneController {
     this.pressed = true;
     this.downX = e.clientX;
     this.downY = e.clientY;
-    if (this.hoverMode && e.pointerType === 'touch') this.startPress(e);
   };
-
-  /**
-   * Hover mode on a touch screen (winccoa-fra-msp-stma#399): there is no pointer over a machine, so a finger held on it
-   * — LONG_PRESS_MS without moving — shows its bubble, until a tap on the floor; a finger that moves orbits instead.
-   */
-  private startPress(e: PointerEvent): void {
-    this.endPress();
-    const timer = window.setTimeout(() => {
-      const press = this.press;
-      this.endPress();
-      if (press) this.labels.setHovered(this.machineNear(press.e));
-    }, LONG_PRESS_MS);
-    this.press = { timer, x: e.clientX, y: e.clientY, e };
-    window.addEventListener('pointermove', this.onPressMove);
-    window.addEventListener('pointerup', this.onPressEnd);
-    window.addEventListener('pointercancel', this.onPressEnd);
-  }
-
-  private endPress(): void {
-    if (this.press) clearTimeout(this.press.timer);
-    this.press = null;
-    window.removeEventListener('pointermove', this.onPressMove);
-    window.removeEventListener('pointerup', this.onPressEnd);
-    window.removeEventListener('pointercancel', this.onPressEnd);
-  }
-
-  private readonly onPressMove = (e: PointerEvent): void => {
-    if (this.press && Math.hypot(e.clientX - this.press.x, e.clientY - this.press.y) > DRAG_THRESHOLD_PX) this.endPress();
-  };
-
-  private readonly onPressEnd = (): void => this.endPress();
 
   private readonly onCanvasClick = (e: MouseEvent): void => this.handleCanvasClick(e);
 
-  /** Hover mode: the machine under the pointer, picked at most once per frame. */
-  private readonly onHoverMove = (e: PointerEvent): void => {
-    // A finger moving orbits the camera: it is not a pointer over a machine (#399, long press instead).
-    if (e.pointerType === 'touch' || this.hoverPending) return;
-    this.hoverPending = true;
-    requestAnimationFrame(() => {
-      this.hoverPending = false;
-      this.labels.setHovered(this.machineNear(e));
-      this.invalidate();
-    });
-  };
 
-  private readonly onHoverLeave = (e: PointerEvent): void => {
-    // A finger lifted keeps the bubble its long press showed (#399).
-    if (e.pointerType !== 'touch') this.labels.setHovered(null);
-    this.invalidate();
-  };
-
-  /**
-   * The machine whose model, seen on screen, holds the pointer — its projected bounding box,
-   * widened by HOVER_MARGIN_PX, so the whole machine and a little around it count, not only its
-   * dot. The nearest to the camera wins when boxes overlap.
-   */
-  private machineNear(e: PointerEvent): string | null {
-    const rect = this.canvas.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const py = e.clientY - rect.top;
-    const cam = this.activeCamera();
-    let best: string | null = null;
-    let bestDist = Infinity;
-    for (const m of this.machines) {
-      if (m.hidden || this.leftOut.has(m.id)) continue;
-      this.hoverBox.setFromObject(m.mesh);
-      if (this.hoverBox.isEmpty()) continue;
-      let x1 = Infinity;
-      let y1 = Infinity;
-      let x2 = -Infinity;
-      let y2 = -Infinity;
-      const { min, max } = this.hoverBox;
-      for (const x of [min.x, max.x]) {
-        for (const y of [min.y, max.y]) {
-          for (const z of [min.z, max.z]) {
-            this.hoverCorner.set(x, y, z).project(cam);
-            const sx = (this.hoverCorner.x * 0.5 + 0.5) * rect.width;
-            const sy = (-this.hoverCorner.y * 0.5 + 0.5) * rect.height;
-            x1 = Math.min(x1, sx);
-            x2 = Math.max(x2, sx);
-            y1 = Math.min(y1, sy);
-            y2 = Math.max(y2, sy);
-          }
-        }
-      }
-      const inside = px >= x1 - HOVER_MARGIN_PX && px <= x2 + HOVER_MARGIN_PX && py >= y1 - HOVER_MARGIN_PX && py <= y2 + HOVER_MARGIN_PX;
-      if (!inside) continue;
-      const d = cam.position.distanceTo(m.mesh.position);
-      if (d < bestDist) {
-        bestDist = d;
-        best = m.id;
-      }
-    }
-    return best;
-  }
 }
 
 /** The size of a model as built, on the floor, and its middle from its origin; a cradle is measured level. */
-function nativeSize(model: Object3D): NativeSize {
+function nativeSize(model: Object3D): ModelBounds {
   const cradle = model.getObjectByName('mf-tilt');
   const tilt = cradle?.rotation.x ?? 0;
   if (cradle) {
@@ -1586,8 +1624,20 @@ function nativeSize(model: Object3D): NativeSize {
     cradle.rotation.x = tilt;
     cradle.updateMatrix();
   }
-  if (box.isEmpty()) return { w: 1, d: 1, cx: 0, cz: 0 };
-  return { w: box.max.x - box.min.x, d: box.max.z - box.min.z, cx: (box.max.x + box.min.x) / 2, cz: (box.max.z + box.min.z) / 2 };
+  if (box.isEmpty()) return { w: 1, d: 1, cx: 0, cz: 0, y: 0, h: 1 };
+  return boundsOfBox(box);
+}
+
+/** The bounds of a box measured in the model as built. */
+function boundsOfBox(box: Box3): ModelBounds {
+  return {
+    w: box.max.x - box.min.x,
+    d: box.max.z - box.min.z,
+    cx: (box.max.x + box.min.x) / 2,
+    cz: (box.max.z + box.min.z) / 2,
+    y: box.min.y,
+    h: box.max.y - box.min.y
+  };
 }
 
 function keepPlaceholderOnError(): void {

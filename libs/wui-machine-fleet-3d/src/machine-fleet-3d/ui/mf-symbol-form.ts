@@ -4,7 +4,7 @@
 /**
  * The everyday settings of one symbol, edited in the panel of the edit mode (mf-edit-panel.ts): `fields="identity"`
  * (name, type, location), `fields="place"` (position from the corner of its zone, rotation, size on the floor) or
- * `fields="look"` (colour, shown). Each change is told at once
+ * `fields="look"` (colour, shown, name shown over it). Each change is told at once
  * (`wui:symbol-patch`, detail: the changed properties); everything else stays in `mf-machine-dialog`.
  */
 import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
@@ -233,6 +233,16 @@ export class MfSymbolForm extends LitElement {
           aria-label=${localize(t.showInScene)}
           .checked=${!m.hidden}
           @checkedChange=${(e: CustomEvent<boolean>) => this.patch({ hidden: e.detail ? undefined : true })}
+        ></ix-toggle>
+      </div>
+      <div class="row row--spread">
+        <span>${localizeDir(t.showName)}</span>
+        <ix-toggle
+          hide-text
+          aria-label=${localize(t.showName)}
+          .checked=${m.showName === true}
+          ?disabled=${m.hidden === true}
+          @checkedChange=${(e: CustomEvent<boolean>) => this.patch({ showName: e.detail ? true : undefined })}
         ></ix-toggle>
       </div>
     `;

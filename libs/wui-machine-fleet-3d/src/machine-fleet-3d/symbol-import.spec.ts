@@ -74,27 +74,21 @@ describe('symbol import — adding to an atelier', () => {
   });
 
   it('a replacement takes the imported definition at the position of the symbol in place', () => {
-    const current = sym({ x: 12, z: -3, y: 1, rotationY: 90, markerId: 'p1', bubbleOffset: [5, -40], type: 'glb', glbUrl: 'dp:MachineFleet3D_Glb_a' });
+    const current = sym({ x: 12, z: -3, y: 1, rotationY: 90, type: 'glb', glbUrl: 'dp:MachineFleet3D_Glb_a' });
     const incoming = sym({ name: 'Centre CN 01', x: 0, z: 0, toPlace: true, stateDp: 'X.State' });
     const r = replacement(current, incoming);
-    expect(r).toMatchObject({ id: 'CN_01', name: 'Centre CN 01', stateDp: 'X.State', x: 12, z: -3, y: 1, rotationY: 90, markerId: 'p1', bubbleOffset: [5, -40] });
+    expect(r).toMatchObject({ id: 'CN_01', name: 'Centre CN 01', stateDp: 'X.State', x: 12, z: -3, y: 1, rotationY: 90 });
     expect(r.toPlace).toBeUndefined();
     expect(r.type).toBe('cabinet');
     expect(r.glbUrl).toBeUndefined();
     expect(replacement(sym({ toPlace: true }), sym({ id: 'other' })).id).toBe('CN_01');
   });
 
-  it('a replacement keeps the bubble size set in the atelier (#371)', () => {
-    const r = replacement(sym({ bubbleSize: [300, 160], bubbleScale: 1.4 }), sym({ name: 'Autre' }));
-    expect(r.bubbleSize).toEqual([300, 160]);
-    expect(r.bubbleScale).toBe(1.4);
-  });
-
   it('a workcenter re-export replaces only the data of a symbol, the atelier keeps the rest (#373 migration)', () => {
     // A symbol exported by the 2.2.0 supervision, then set up in the atelier.
     const before = sym({
       name: 'Presse 1 (quai)', type: 'glb', glbUrl: 'dp:MachineFleet3D_Glb_a', color: '#123456', x: 12, z: -3,
-      bubbleOffset: [5, -40], bubbleSize: [300, 160], cardTags: ['quai'], minStopSec: 120, dashboardId: 7,
+      cardTags: ['quai'], minStopSec: 120, dashboardId: 7,
       dashboardMode: 'custom', stateDp: 'M1.Base.State.Status', stateMappingId: 'mes-4',
       inputDps: { comm: 'M1.Base.Comm.Connected', of: 'WC_A.Context.State', hs: 'M1.Base.State.OutOfService' },
       stopCauseDp: 'WC_A.Cause.Code', kpis: [{ key: 'ctx.contrat', label: 'Contrat', dp: 'SUP_WC_A.Contract' }] as never,
@@ -112,7 +106,7 @@ describe('symbol import — adding to an atelier', () => {
     // Kept as set in the atelier.
     expect(r).toMatchObject({
       id: 'CN_01', name: 'Presse 1 (quai)', type: 'glb', glbUrl: 'dp:MachineFleet3D_Glb_a', color: '#123456', x: 12, z: -3,
-      bubbleOffset: [5, -40], bubbleSize: [300, 160], cardTags: ['quai'], minStopSec: 120, dashboardId: 7, dashboardMode: 'custom'
+      cardTags: ['quai'], minStopSec: 120, dashboardId: 7, dashboardMode: 'custom'
     });
     expect(r['toPlace']).toBeUndefined();
     // Data of the export, the old one gone.
@@ -132,7 +126,6 @@ describe('symbol import — adding to an atelier', () => {
     expect(isExportSource(null)).toBe(false);
     expect(EXPORT_FIELDS).not.toContain('x');
     expect(EXPORT_FIELDS).not.toContain('name');
-    expect(EXPORT_FIELDS).not.toContain('bubbleSize');
   });
 
   it('an import plan from an export replaces data alone', () => {
@@ -148,22 +141,22 @@ describe('symbol import — adding to an atelier', () => {
   });
 
   it('applied to an atelier: replaced in place, added « à placer » with the id of the file, names unique, mappings added', () => {
-    const atelier = [sym({ x: 9, z: 9, markerId: 'p1' }), sym({ id: 'M2', name: 'Four' }), sym({ id: 'M3', name: 'Presse' })];
+    const atelier = [sym({ x: 9, z: 9 }), sym({ id: 'M2', name: 'Four' }), sym({ id: 'M3', name: 'Presse' })];
     const imp = {
       replace: [sym({ name: 'Presse', x: 0, z: 0, stateDp: 'NEW.State' })],
-      add: [sym({ id: 'FR_01', name: 'Four', x: 3, z: 3, markerId: 'p2' }), sym({ id: 'M2', name: 'Copie' }), sym({ id: '', name: 'Sans id' })],
+      add: [sym({ id: 'FR_01', name: 'Four', x: 3, z: 3 }), sym({ id: 'M2', name: 'Copie' }), sym({ id: '', name: 'Sans id' })],
       mappings: [MAPPING]
     };
     const r = applyImport(atelier, [], imp, 77);
     expect(r.mappingsAdded).toBe(1);
     expect(r.mappings).toEqual([MAPPING]);
     const cn = r.machines.find((m) => m.id === 'CN_01');
-    expect(cn).toMatchObject({ x: 9, z: 9, markerId: 'p1', stateDp: 'NEW.State', name: 'Presse (2)' });
+    expect(cn).toMatchObject({ x: 9, z: 9, stateDp: 'NEW.State', name: 'Presse (2)' });
     const added = r.machines.slice(3);
-    expect(added.map((m) => [m.id, m.name, m.x, m.z, m.toPlace, m.markerId])).toEqual([
-      ['FR_01', 'Four (2)', 0, 0, true, undefined],
-      ['machine-77-1', 'Copie', 0, 0, true, undefined],
-      ['machine-77-2', 'Sans id', 0, 0, true, undefined]
+    expect(added.map((m) => [m.id, m.name, m.x, m.z, m.toPlace])).toEqual([
+      ['FR_01', 'Four (2)', 0, 0, true],
+      ['machine-77-1', 'Copie', 0, 0, true],
+      ['machine-77-2', 'Sans id', 0, 0, true]
     ]);
     expect(r.focus).toBe('FR_01');
     expect(atelier[0].stateDp).toBeUndefined();

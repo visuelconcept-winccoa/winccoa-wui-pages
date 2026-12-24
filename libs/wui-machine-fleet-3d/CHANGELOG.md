@@ -22,8 +22,43 @@ before opens as it was: nothing moves or changes size until it is asked for.
   takes its machines along, resizing it does not. The position of a machine is told from the corner of its zone.
 - **Zones while viewing**: each shows its name and how many machines are in fault, stopped, producing or offline; a click frames it; the
   zone is a filter; a display toggle hides them all.
-- **Placement markers are gone**: those of an existing atelier are still shown in edit mode and listed in the Zones tab, to be made
-  zones around their machines — which do not move — or removed.
+- **Model box**: what of a 3D model is clicked and laid out on the floor — a furnace's door that opens, a pipe or a ladder left
+  out. A box mesh `mf-footprint` in the GLB sets it (not drawn); the atelier may set its own per model (Symbol tab, « Model box »);
+  else the whole model, as before. The selected symbol's box is drawn in edit mode. The click and the hover test these boxes
+  instead of every triangle of every model: a gap in a model no longer lets the click through, and a large atelier answers the
+  pointer faster.
+- **Replace a resource's file** (graphics catalogue): a GLB or an icon takes a new file and keeps its reference — its symbols, and the
+  boxes and animations set for it, stay; the open view shows the new file at once.
+- **Zone size typed over another zone**: drawn red as typed and kept in the fields, not refused; saved once it fits.
+- **Animations following a value** (position mode): an animation of a GLB model follows a datapoint instead of a state — a
+  door open as far as its value says, a carriage where it is on its rail, a tilt. The range (value at the first frame, at the
+  last) is set once for the model, the datapoint per symbol (Symbol tab, « Animations following a value »), with a slider to see
+  it at any point. A new value is reached smoothly; the view draws only while it moves. While it has a value, it alone
+  moves its parts: the run animation may move them too (an arc that blinks follows the current where it is known).
+- **Floor marking** (Display tab, `DisplayConfig.floorMarks`): under each machine out of its normal state — or in a fault, or none —
+  a band around it like a factory's safety tape — stripes of its state's colour and black, rounded corners — and a faint glow; a
+  new one pulses a few seconds, its stripes running, then stays still. Readable on a light floor as on a dark one, seen from
+  afar and through the roof's gaps, without hiding the model. Not shown in edit mode, nor for a machine not connected.
+- **Placement markers are gone**, and the conversion of an old atelier's markers into zones with them: what an atelier saved of
+  them is ignored, its machines do not move. The symbol's « Marker (e.g. C7) » field is now « Location (e.g. C7) »: it always was a
+  free location code.
+- **States shown with each machine's own mapping**: the LED of a GLB model and its run animation, the floor mark, the name tag
+  and the symbol list take the colours and states of the machine's state mapping — no longer those of whichever mapping of the
+  atelier named the state first.
+- **Normal state of a state mapping** (state mappings dialog, « Normal state »; absent: every producing state): the floor marks
+  machines out of their normal state by default (« Out of their normal state », Display tab), or the faults only, or none.
+- **Symbol list grouped by zone**: when the atelier has zones, one section per zone holding a machine, in the zones' order, the
+  machines in no zone last. Its header gives the zone's colour, its name, its counts of faults, stops, production and not
+  connected, and a button that frames it; it folds, and every zone folds or unfolds at once. The zones folded are each
+  viewer's own, kept per atelier. A search shows every section with a match, unfolded. An atelier without zones keeps one list.
+- **The bubbles and the status dots are gone**: the machine's model is clicked or tapped, and its panel says the rest. A
+  symbol may show its name over it (« Show its name over it », Symbol tab and the symbol's dialog; off by default): a small
+  tag edged in its state's colour, which a tap or a click selects too. Nothing to drag, resize or hover: the same with a finger as with a
+  mouse. Gone with them: the « Labels » and « Alerts only » buttons, « Show on hover only » (Display tab), the « Bubble » column
+  of the Affichage tab (the popup and dashboard columns stay), and each viewer's own bubbles. The places, sizes and lines of the
+  bubbles saved in an atelier are left in it and ignored.
+- **The « Welcome atelier » button is gone**: the atelier opened first is no longer chosen from the view. The one already chosen
+  (the atelier's `landing`, and a viewer's own default page) still opens first.
 - Requires wui-fleet-core `^0.3.9`.
 
 ## 0.11.4 — unreleased

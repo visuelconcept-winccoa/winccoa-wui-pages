@@ -90,16 +90,14 @@ import {
   type Floor,
   type SymbolPatches
 } from '../layout/layout-actions.js';
-import { ZONE_COLORS, markerZone, movedZone, withoutMarker, zoneFits, type ZoneBox } from '../layout/zone-edit.js';
+import { ZONE_COLORS, movedZone, zoneFits, type ZoneBox } from '../layout/zone-edit.js';
 import { ZONE_DIMENSION, atelierZones, withZone, zoneOf } from '@visuelconcept-winccoa/wui-fleet-core/zones.js';
 import type { OtherSymbol, SymbolImport } from './mf-symbol-wizard.js';
 import { applyImport } from '../symbol-import.js';
 import {
-  loadDefaultPage,
   loadEditPanel,
   loadUserViews,
   parseViewDisplay,
-  saveDefaultPage,
   saveEditPanel,
   saveUserViews,
   type EditPanelPrefs,
@@ -110,6 +108,7 @@ import './mf-symbol-wizard.js';
 import { causesFor } from '@visuelconcept-winccoa/wui-fleet-core/stop-catalogs.js';
 import { liveState, refTargets, refValue, resolveMachine } from '@visuelconcept-winccoa/wui-fleet-core/state-eval.js';
 import {
+  DEFAULT_FLOOR_MARKS,
   DEFAULT_NAV_CORNER,
   DEFAULT_STATE_MAPPINGS,
   DEFAULT_TRS_THRESHOLDS,
@@ -137,13 +136,17 @@ import {
   type BuildingConfig,
   type DashboardOption,
   type DisplayConfig,
+  type FloorMarks,
   type GlbResource,
   type Kpi,
   type Machine,
   type MachineDef,
-  type PlacementMarker,
   type ModelAnimations,
+  type ModelBox,
+  type ModelBoxes,
   type StateAnimation,
+  type ValueAnimation,
+  type ValueAnimations,
   type StateMapping,
   type StopCause,
   type StopCauseCatalog,
@@ -153,14 +156,11 @@ import {
 } from '../types.js';
 import {
   loadDisplayPrefs,
-  loadPersonalBubbles,
   loadViewPrefs,
   saveDisplayPrefs,
-  savePersonalBubble,
   saveViewPrefs,
   type AtelierDisplayPrefs
 } from '@visuelconcept-winccoa/wui-fleet-core/bubble-prefs.js';
-import type { BubblePatch } from '../scene/label-manager.js';
 import { currentUserName } from '@visuelconcept-winccoa/wui-fleet-core/fleet-settings-service.js';
 import { settingsCache } from '@visuelconcept-winccoa/wui-fleet-core/settings-cache.js';
 import {
@@ -182,6 +182,8 @@ import type { EditCommand, ModelAnimationsInfo } from './mf-edit-panel.js';
 import type { LayoutAsk } from './mf-layout-panel.js';
 import type { ZonesAsk } from './mf-zones-panel.js';
 import { chosenAnimations, modelRef, withAnimation } from '../state-animations.js';
+import { readValueAnimations, valueAnimationsOf, withClipDp, withValueAnimation } from '../value-animations.js';
+import { readModelBoxes, withModelBox } from '../layout/model-box.js';
 import './mf-opening-dialog.js';
 import { OpeningReframe } from '../scene/opening-reframe.js';
 import {
@@ -202,6 +204,8 @@ import type { ViewPreset } from '../scene/orbit-controller.js';
 import type { ViewRef, VpScope } from './mf-view-tabs.js';
 import './mf-machine-dashboard.js';
 import './mf-machine-dialog.js';
+// The datapoint fields of the edit panel (mf-value-animations.ts).
+import './mf-dp-field.js';
 import './mf-state-mapping-dialog.js';
 import './mf-trs-thresholds-dialog.js';
 
@@ -233,7 +237,7 @@ const NOTHING: ReadonlySet<string> = new Set();
 /** What an arrow key moves the selection by, Alt held or the grid off (m). */
 const FINE_STEP = 0.1;
 /** The settings that place a symbol: changed alone, its model is moved, not built again. */
-const PLACING = new Set(['x', 'y', 'z', 'rotationY', 'footprint', 'symbolScale', 'toPlace', 'markerId']);
+const PLACING = new Set(['x', 'y', 'z', 'rotationY', 'footprint', 'symbolScale', 'toPlace']);
 const ORBIT_STEP = 0.26;
 const TILT_STEP = 0.18;
 const ZOOM_IN = 0.85;
@@ -310,15 +314,17 @@ export class MfAtelierView extends LitElement {
   @state() private stateFilter: string[] = loadStateFilter();
   /** The viewer's own display toggles (their user settings), over the atelier's outside edit mode. */
   @state() private userDisplay: AtelierDisplayPrefs = {};
-  /** Bubbles on hover as the saved view shown has it, over the atelier's own setting (never saved); null = the atelier's. */
-  @state() private viewBubblesOnHover: boolean | null = null;
   @state() private mappings: StateMapping[] = [];
   @state() private thresholds: TrsThresholds[] = [];
-  @state() private markers: PlacementMarker[] = [];
   /** The atelier's zones, the step of its grid, and the zone selected in edit mode. */
   @state() private zones: Zone[] = [];
   @state() private gridStep = 1;
   @state() private zoneId: string | null = null;
+  /**
+   * The selected zone as its size or corner was typed in the panel, over another one: drawn refused and shown in the
+   * fields, never saved. It holds only for the zones it was typed against (`of`): any change of them forgets it.
+   */
+  @state() private zoneDraft: { zone: Zone; of: readonly Zone[] } | null = null;
   /** The edit tool, and whether it sets on the grid. */
   @state() private tool: EditTool = 'select';
   @state() private snap = true;
@@ -347,6 +353,8 @@ export class MfAtelierView extends LitElement {
   @state() private thresholdsOpen = false;
   /** Right machine-list drawer — hidden by default; shown on demand, as the viewer last left it in this atelier. */
   @state() private panelOpen = false;
+  /** The zones folded in the machine list (the viewer's settings, per atelier). */
+  @state() private listFolded: string[] = [];
   /** The viewer's last camera of this atelier has been put back (once, on load). */
   private lastViewRestored = false;
   /** The viewer has moved the camera since the atelier opened: a late-loaded last camera no longer applies. */
@@ -367,6 +375,12 @@ export class MfAtelierView extends LitElement {
   @state() private deleting: MachineDef[] = [];
   /** What the GLB models play in each state. */
   @state() private modelAnimations: ModelAnimations = {};
+  /** The animations of the GLB models that follow a value (position mode). */
+  @state() private valueAnimations: ValueAnimations = {};
+  /** The animation following a value set by hand on the selected symbol (edit panel), or null. */
+  @state() private tryingValue: { id: string; clip: string; progress: number } | null = null;
+  /** The box that counts of some GLB models (model-box.ts), by model reference. */
+  @state() private modelBoxes: ModelBoxes = {};
   /** The animations of the selected symbol's model (edit mode), once read. */
   @state() private modelClips: { ref: string; clips?: string[] } | null = null;
   /** The animation being tried out on a machine, by the state it is for. */
@@ -391,9 +405,7 @@ export class MfAtelierView extends LitElement {
   @state() private defaultViewpointId = '';
   /** The user's own viewpoints of this atelier and their default (their user settings, #60). */
   @state() private myViews: UserAtelierViews = { viewpoints: [] };
-  /** The user's own default page is this atelier. */
-  @state() private myLanding = false;
-  /** The welcome-atelier options; in a display-only view without its navigation, the saved views. */
+  /** In a display-only view without its navigation, the saved views. */
   @state() private viewpointsOpen = false;
   /** The saved view selected last: its menu is offered. */
   @state() private selectedVp: ViewRef | null = null;
@@ -433,7 +445,7 @@ export class MfAtelierView extends LitElement {
   private refsWaitTimer = 0;
   /** This view's saves sent and not seen written yet (time sent): their writes are not someone else's (#402). */
   private ownWrites: number[] = [];
-  /** The viewer's settings (filters, bubbles, display toggles), read again on every login. */
+  /** The viewer's settings (filters, display toggles), read again on every login. */
   private settingsSub: Subscription | null = null;
   // One DP can drive several targets (e.g. the same DP bound to the state AND a
   // KPI of the same machine), so each key maps to a LIST of targets.
@@ -493,13 +505,11 @@ export class MfAtelierView extends LitElement {
     if (!this.atelier) return;
     this.userDisplay = loadDisplayPrefs(this.atelier.id);
     this.myViews = loadUserViews(this.atelier.id);
-    this.myLanding = loadDefaultPage() === this.atelier.id;
     if (this.displayOnly) return;
     this.editPanel = loadEditPanel();
     const view = loadViewPrefs(this.atelier.id);
     if (view.panel !== undefined) this.panelOpen = view.panel;
-    // Their own bubbles (#400), loaded after the scene opened.
-    this.scene?.setPersonalBubbles(loadPersonalBubbles(this.atelier.id), true);
+    this.listFolded = view.folded ?? [];
     // Loaded after the scene opened: their last camera, unless they have moved it since.
     if (!this.cameraMovedByUser) this.restoreLastView();
   }
@@ -515,7 +525,7 @@ export class MfAtelierView extends LitElement {
           <div class="viewport ${this.inEdit ? `viewport--edit viewport--${this.tool}` : ''}">
             <canvas></canvas>
             <div class="overlay-layer"></div>
-            ${this.renderLanding()} ${this.renderDetail()}
+            ${this.renderDetail()}
             ${this.hideNav ? nothing : this.renderNav()} ${this.renderViewBar()} ${this.renderEditTools()}
           </div>
           ${this.renderPanel()}
@@ -539,15 +549,19 @@ export class MfAtelierView extends LitElement {
       this.mappings = structuredClone(this.atelier.mappings);
       this.thresholds = structuredClone(this.atelier.trsThresholds ?? DEFAULT_TRS_THRESHOLDS);
       this.modelAnimations = structuredClone(this.atelier.modelAnimations ?? {});
-      this.markers = structuredClone(this.atelier.markers ?? []);
+      this.valueAnimations = readValueAnimations(this.atelier.valueAnimations);
+      this.modelBoxes = readModelBoxes(this.atelier.modelBoxes);
       this.zones = structuredClone(atelierZones(this.atelier));
       this.gridStep = gridStepOf(this.atelier.gridStep);
       this.viewpoints = structuredClone(this.atelier.viewpoints ?? []);
       this.defaultViewpointId = this.atelier.defaultViewpointId ?? '';
       this.myViews = loadUserViews(this.atelier.id);
-      this.myLanding = loadDefaultPage() === this.atelier.id;
         this.userDisplay = loadDisplayPrefs(this.atelier.id);
-      if (!this.displayOnly) this.panelOpen = loadViewPrefs(this.atelier.id).panel ?? this.panelOpen;
+      if (!this.displayOnly) {
+        const view = loadViewPrefs(this.atelier.id);
+        this.panelOpen = view.panel ?? this.panelOpen;
+        this.listFolded = view.folded ?? [];
+      }
       this.baseRevision = this.atelier.revision ?? 0;
     }
     if (changed.has('selectedId')) {
@@ -569,6 +583,7 @@ export class MfAtelierView extends LitElement {
       }
       void this.loadAliAssets();
     }
+    this.scene?.setModelBoxes(this.modelBoxes);
     this.scene?.setLayout(this.layoutState());
     if (changed.has('machines') || changed.has('zones') || changed.has('mappings')) this.showZoneStats();
     if (changed.has('filter') || changed.has('stateFilter') || changed.has('machines') || changed.has('zones')) {
@@ -577,10 +592,11 @@ export class MfAtelierView extends LitElement {
       // The card of a machine the filter leaves out closes with it.
       if (this.selectedId && out.has(this.selectedId)) this.selectedId = null;
     }
-    if (['userDisplay', 'viewBubblesOnHover', 'tool', 'editMode'].some((k) => changed.has(k))) this.applyDisplay();
+    if (['userDisplay', 'tool', 'editMode'].some((k) => changed.has(k))) this.applyDisplay();
     // The machine of the detail card is outlined in the scene (null: the card is closed).
     this.scene?.setSelected(this.selectedId);
     if (this.trying && (!this.inEdit || this.trying.id !== this.selectedId)) this.tryAnimation(null);
+    if (this.tryingValue && (!this.inEdit || this.tryingValue.id !== this.selectedId)) this.tryValue(null);
     this.readModelClips();
   }
 
@@ -603,12 +619,58 @@ export class MfAtelierView extends LitElement {
     if (!machine || !model?.clips) return undefined;
     const mapping = this.mappingFor(machine);
     const offline = { key: 'disconnected', label: DISCONNECTED_LABEL, color: stateColor(mapping, 'disconnected') };
+    const ranges = valueAnimationsOf(this.valueAnimations, model.ref);
     return {
       clips: model.clips,
       states: [...mappingStates(mapping), offline],
       chosen: chosenAnimations(this.modelAnimations, model.ref, mapping.id),
-      trying: this.trying?.state ?? null
+      trying: this.trying?.state ?? null,
+      ranges,
+      clipDps: machine.clipDps ?? {},
+      clipValues: machine.clipValues ?? {},
+      tryingValue: this.tryingValue?.id === machine.id ? { clip: this.tryingValue.clip, progress: this.tryingValue.progress } : null
     };
+  }
+
+  /** An animation of the selected symbol's model follows a value, with this range, or no longer (`undefined`). */
+  private onValueAnimation(clip: string, range: ValueAnimation | undefined): void {
+    const machine = this.machines.find((m) => m.id === this.selectedId);
+    const ref = machine && modelRef(machine);
+    if (!this.inEdit || !ref) return;
+    this.tryAnimation(null);
+    this.tryValue(null);
+    this.valueAnimations = withValueAnimation(this.valueAnimations, ref, clip, range);
+    this.applyValueAnimations();
+    this.showInScene('value-dps', () => this.resubscribeDps());
+    this.scheduleSave();
+  }
+
+  /** The datapoint the selected symbol reads for an animation following a value (`''`: none). */
+  private onClipDp(clip: string, dp: string): void {
+    const id = this.selectedId;
+    if (!this.inEdit || !id) return;
+    this.machines = this.machines.map((m) => {
+      if (m.id !== id) return m;
+      const next = { ...m, clipDps: withClipDp(m, clip, dp) };
+      if (!next.clipDps) delete next.clipDps;
+      return next;
+    });
+    // Typed a character at a time: followed once the typing pauses.
+    this.showInScene('value-dps', () => this.resubscribeDps());
+    this.scheduleSave();
+  }
+
+  /** Set an animation following a value on the selected symbol by hand (0..1), to see it; `null`: back to its value. */
+  private tryValue(at: { clip: string; progress: number } | null): void {
+    if (this.tryingValue && (!at || at.clip !== this.tryingValue.clip)) this.scene?.tryDrive(this.tryingValue.id, this.tryingValue.clip, null);
+    this.tryingValue = null;
+    if (!at || !this.selectedId) return;
+    this.tryingValue = { id: this.selectedId, ...at };
+    this.scene?.tryDrive(this.selectedId, at.clip, at.progress);
+  }
+
+  private applyValueAnimations(): void {
+    this.scene?.setValueAnimations((m) => valueAnimationsOf(this.valueAnimations, modelRef(m)));
   }
 
   private onAnimation(state: string, animation: StateAnimation | undefined): void {
@@ -618,6 +680,15 @@ export class MfAtelierView extends LitElement {
     this.tryAnimation(null);
     this.modelAnimations = withAnimation(this.modelAnimations, { ref, mappingId: this.mappingFor(machine).id, state }, animation);
     this.applyStateAnimations();
+    this.scheduleSave();
+  }
+
+  /** The box of the selected symbol's GLB model, for every symbol showing it; `null` gives the model its own back. */
+  private onModelBox(box: ModelBox | null): void {
+    const machine = this.machines.find((m) => m.id === this.selectedId);
+    const ref = machine && modelRef(machine);
+    if (!this.inEdit || !ref) return;
+    this.modelBoxes = withModelBox(this.modelBoxes, ref, box);
     this.scheduleSave();
   }
 
@@ -709,16 +780,12 @@ export class MfAtelierView extends LitElement {
       onZoneRefused: () => (this.layoutNotice = localize(MSG.zones.refused)),
       onZoneOpen: (id) => this.openZone(id)
     });
-    this.scene.setOnBubbleEdit((id, patch, personal) => this.onBubbleEdit(id, patch, personal));
     this.scene.setEditMode(this.editMode);
     this.scene.setLayout(this.layoutState());
     this.scene.setOnRotate(this.onCameraRotate);
     this.scene.setOnUserMove(() => this.onUserMove());
     this.scene.setBuilding(this.building);
-    this.scene.setMarkers(this.markers);
     this.scene.setMachines(this.machines);
-    // Outside edit mode, the viewer's own bubbles (#400): moved and resized by them, for them.
-    this.scene.setPersonalBubbles(this.displayOnly ? {} : loadPersonalBubbles(this.atelier.id), !this.displayOnly);
     this.applyStateColors();
     this.applySkyTheme();
     this.themeObserver?.disconnect();
@@ -845,12 +912,10 @@ export class MfAtelierView extends LitElement {
     `;
   }
 
-  /** Roof / labels / alerts-only toggles (saved with the atelier, except in display-only mode). */
+  /** Roof / zones toggles (saved with the atelier, except in display-only mode). */
   private renderDisplayToggles(): TemplateResult {
     return html`
       <ix-icon-button icon="home" ghost title=${localize(MSG.view.roof)} variant=${this.shownDisplay.roof ? 'primary' : 'secondary'} @click=${() => this.toggleDisplay('roof')}></ix-icon-button>
-      <ix-icon-button icon="label" ghost title=${localize(MSG.view.labels)} variant=${this.shownDisplay.labels ? 'primary' : 'secondary'} @click=${() => this.toggleDisplay('labels')}></ix-icon-button>
-      <ix-icon-button icon="warning" ghost title=${localize(MSG.view.alertsOnly)} variant=${this.shownDisplay.alertOnly ? 'primary' : 'secondary'} @click=${() => this.toggleDisplay('alertOnly')}></ix-icon-button>
       ${this.zones.length > 0
         ? html`<ix-icon-button icon="zone" ghost title=${localize(MSG.zones.toggle)} variant=${this.shownDisplay.zones ? 'primary' : 'secondary'} @click=${() => this.toggleDisplay('zones')}></ix-icon-button>`
         : nothing}
@@ -874,7 +939,6 @@ export class MfAtelierView extends LitElement {
       <div class="toolbar">
         <ix-icon-button icon="undo" ghost title=${localize(MSG.view.resetView)} @click=${() => this.resetView()}></ix-icon-button>
         ${this.renderDisplayToggles()}
-        <ix-icon-button icon="screenshot" ghost ?disabled=${this.inEdit} title=${localize(MSG.view.landing)} variant=${this.viewpointsOpen ? 'primary' : 'secondary'} @click=${() => (this.viewpointsOpen = !this.viewpointsOpen)}></ix-icon-button>
         ${this.editable
           ? nothing
           : html`<ix-icon-button icon="upload" ghost title=${localize(MSG.view.exportAtelier)} @click=${this.exportAtelier}></ix-icon-button>`}
@@ -955,11 +1019,12 @@ export class MfAtelierView extends LitElement {
         .mappings=${this.mappings}
         .glbResources=${this.glbResources}
         .billboardResources=${this.billboardResources}
-        .bubblesOnHover=${this.shownDisplay.bubblesOnHover === true}
+        .floorMarks=${this.display.floorMarks ?? DEFAULT_FLOOR_MARKS}
         .zones=${this.zones}
         .zoneId=${this.zoneId}
-        .markers=${this.markers}
+        .zoneDraft=${this.typedZone()}
         .standardSize=${symbol ? (this.scene?.standardOf(symbol.id) ?? null) : null}
+        .modelBox=${symbol ? (this.scene?.modelBoxOf(symbol.id) ?? null) : null}
         .size=${rect ? [rect.w, rect.d] : null}
         .gridStep=${this.gridStep}
         .snap=${this.snap}
@@ -973,8 +1038,13 @@ export class MfAtelierView extends LitElement {
         @wui:symbol-patch=${(e: CustomEvent<Partial<MachineDef>>) => this.onSymbolPatch(e.detail)}
         @wui:animation=${(e: CustomEvent<{ state: string; animation?: StateAnimation }>) => this.onAnimation(e.detail.state, e.detail.animation)}
         @wui:try=${(e: CustomEvent<string | null>) => this.tryAnimation(e.detail)}
+        @wui:value-animation=${(e: CustomEvent<{ clip: string; range?: ValueAnimation }>) => this.onValueAnimation(e.detail.clip, e.detail.range)}
+        @wui:clip-dp=${(e: CustomEvent<{ clip: string; dp: string }>) => this.onClipDp(e.detail.clip, e.detail.dp)}
+        @wui:try-value=${(e: CustomEvent<{ clip: string; progress: number } | null>) => this.tryValue(e.detail)}
+        @wui:model-box=${(e: CustomEvent<ModelBox | null>) => this.onModelBox(e.detail)}
         @wui:symbol-dialog=${(e: CustomEvent<number>) => this.selectedId && this.onEdit(this.selectedId, e.detail)}
         @wui:command=${(e: CustomEvent<EditCommand>) => this.onEditCommand(e.detail)}
+        @wui:floor-marks=${(e: CustomEvent<FloorMarks>) => this.setFloorMarks(e.detail)}
       ></mf-edit-panel>
     `;
   }
@@ -994,9 +1064,6 @@ export class MfAtelierView extends LitElement {
         break;
       case 'catalog':
         this.resourcesOpen = true;
-        break;
-      case 'bubbles':
-        this.toggleBubblesOnHover();
         break;
       case 'import':
         this.triggerImport();
@@ -1193,25 +1260,6 @@ export class MfAtelierView extends LitElement {
     ></wui-confirm-dialog>`;
   }
 
-  /** This atelier as the page opened first: for the user, and for everyone. */
-  private renderLanding(): TemplateResult {
-    if (!this.viewpointsOpen || this.displayOnly) return html``;
-    return html`
-      <div class="landing">
-        <label>
-          <input type="checkbox" .checked=${this.myLanding} @change=${(e: Event) => this.setMyLanding((e.target as HTMLInputElement).checked)} />
-          ${localizeDir(MSG.view.myLanding)}
-        </label>
-        ${this.publicViewsWritable
-          ? html`<label>
-              <input type="checkbox" .checked=${this.atelier.landing === true} @change=${(e: Event) => this.setPublicLanding((e.target as HTMLInputElement).checked)} />
-              ${localizeDir(MSG.view.publicLanding)}
-            </label>`
-          : ''}
-      </div>
-    `;
-  }
-
   private renderPanel(): TemplateResult {
     if (!this.panelOpen) return html``;
     return html`
@@ -1219,6 +1267,9 @@ export class MfAtelierView extends LitElement {
         <mf-config-panel
           .machines=${this.machines}
           .states=${atelierStates(this.mappings.length ? this.mappings : DEFAULT_STATE_MAPPINGS)}
+          .mappings=${this.mappings}
+          .zones=${this.zones}
+          .folded=${this.listFolded}
           .canEdit=${this.inEdit}
           ?list-only=${this.displayOnly}
           @wui:focus=${(e: CustomEvent<{ id: string }>) => this.onFocus(e.detail.id)}
@@ -1226,6 +1277,8 @@ export class MfAtelierView extends LitElement {
           @wui:delete=${(e: CustomEvent<{ id: string }>) => this.onDelete(e.detail.id)}
           @wui:show=${(e: CustomEvent<{ id: string }>) => this.onShowMachine(e.detail.id)}
           @wui:add=${() => this.openWizard()}
+          @wui:fold=${(e: CustomEvent<{ folded: string[] }>) => this.onListFold(e.detail.folded)}
+          @wui:zone=${(e: CustomEvent<{ id: string }>) => this.openZone(e.detail.id)}
         ></mf-config-panel>
       </div>
     `;
@@ -1469,6 +1522,7 @@ export class MfAtelierView extends LitElement {
             .store=${this.store}
             .canEdit=${this.inEdit}
             @wui:change=${() => this.loadResources()}
+            @wui:replaced=${(e: CustomEvent<string>) => this.scene?.reloadResource(e.detail)}
             @wui:close=${() => (this.resourcesOpen = false)}
           ></mf-graphics-catalog>`
         : ''}
@@ -1546,7 +1600,7 @@ export class MfAtelierView extends LitElement {
   }
 
   /** Resolve each linked machine's composite ALI risk from the loaded inventory
-   * and push it onto the scene (bubble / popup show it via the Affichage config). */
+   * and push it onto the scene (the popup shows it via the Affichage config). */
   private applyAliRisk(): void {
     const byId = new Map(this.aliAssets.map((a) => [a.id, a]));
     let touched = false;
@@ -1600,27 +1654,15 @@ export class MfAtelierView extends LitElement {
     );
   }
 
-  /** Atelier-wide mapping used for scene/label colours (the default, else first). */
-  private primaryMapping(): StateMapping {
-    return (
-      this.mappings.find((mp) => mp.id === 'default') ??
-      this.mappings[0] ??
-      DEFAULT_STATE_MAPPINGS[0]
-    );
-  }
-
   /**
-   * Push the atelier's states to the scene (dots, leaders, bubbles): those of every mapping
-   * of the atelier — a machine may use another mapping than the primary one — with the
-   * primary mapping's "not connected" overlay colour.
+   * Push the atelier's state mappings to the scene: each machine shows its state — LED, floor mark, tag — with its own
+   * mapping's colours, producing states and normal state.
    */
   private applyStateColors(): void {
-    const defs = atelierStates(this.mappings.length ? this.mappings : DEFAULT_STATE_MAPPINGS);
-    const colors: Record<string, string> = Object.fromEntries(defs.map((s) => [s.key, s.color]));
-    colors['disconnected'] = stateColor(this.primaryMapping(), 'disconnected');
-    this.scene?.setStateColors(colors);
-    this.scene?.setStateDefs(defs);
+    // Each machine with its own mapping's colours and producing states (LED, floor mark, tag).
+    this.scene?.setStateMappings(this.mappings);
     this.applyStateAnimations();
+    this.applyValueAnimations();
   }
 
   private resolveDashboardService(): DashboardService | null {
@@ -1687,7 +1729,7 @@ export class MfAtelierView extends LitElement {
     this.scene?.focusMachine(id);
   }
 
-  /** Into the edit mode, once the atelier's lock is taken: the symbols and their bubbles move, the panel sets the rest. */
+  /** Into the edit mode, once the atelier's lock is taken: the symbols move, the panel sets the rest. */
   private async startEditing(): Promise<void> {
     if (this.inEdit || !this.editable || !(await this.takeLock())) return;
     // The grant may have gone while the lock was asked for.
@@ -1733,8 +1775,16 @@ export class MfAtelierView extends LitElement {
       zones: this.zones,
       zonesShown: this.shownDisplay.zones === true,
       zoneId: this.zoneId,
+      zoneDraft: this.typedZone(),
       selection: this.selection
     };
+  }
+
+  /** The selected zone as typed over another one, while the zones tool edits it; null: none. */
+  private typedZone(): Zone | null {
+    const draft = this.zoneDraft;
+    if (!draft || draft.of !== this.zones || draft.zone.id !== this.zoneId || !this.inEdit || this.tool !== 'zones') return null;
+    return draft.zone;
   }
 
   /** An edit tool; those of the floor are used on the plan, seen from above, and the camera then goes back. */
@@ -2009,58 +2059,40 @@ export class MfAtelierView extends LitElement {
       case 'patch':
         this.patchZone(ask.id, ask.patch);
         break;
-      case 'delete':
+      default:
         this.zoneId = null;
         this.setZones(this.zones.filter((k) => k.id !== ask.id));
-        break;
-      case 'convert':
-        this.convertMarkers(ask.markers);
-        break;
-      default:
-        this.dropMarker(ask.id);
-        this.scheduleSave();
     }
   }
 
-  /** A zone's settings from the panel; its corner changed, its machines go with it. */
+  /**
+   * A zone's settings from the panel; its corner changed, its machines go with it. A size or a corner that would stand
+   * over another zone is kept as typed — drawn refused, not saved — so that the next keystroke may make it fit.
+   */
   private patchZone(id: string, patch: Partial<Zone>): void {
     const zone = this.zones.find((k) => k.id === id);
     if (!zone) return;
-    const next = movedZone({ ...zone, ...patch }, 0, 0, null);
-    if (!zoneFits(next, id, this.zones)) {
-      this.layoutNotice = localize(MSG.zones.refused);
-      // The field shows the value the zone keeps.
-      this.zones = this.zones.map((k) => (k.id === id ? { ...k } : k));
+    const typed = this.typedZone();
+    const placing = (['x', 'z', 'w', 'd'] as const).some((key) => key in patch);
+    if (!placing) {
+      // A name or a colour is saved at once; a size typed over another zone stays as it was typed.
+      const zones = this.zones.map((k) => (k.id === id ? { ...k, ...patch } : k));
+      this.setZones(zones);
+      if (!typed) return;
+      this.zoneDraft = { zone: { ...typed, ...patch }, of: zones };
+      this.layoutNotice = localize(MSG.zones.overlapTyped);
       return;
     }
+    const next = movedZone({ ...(typed ?? zone), ...patch }, 0, 0, null);
+    if (!zoneFits(next, id, this.zones)) {
+      this.zoneDraft = { zone: next, of: this.zones };
+      this.layoutNotice = localize(MSG.zones.overlapTyped);
+      return;
+    }
+    this.zoneDraft = null;
     const inside = new Set(this.machines.filter((m) => zoneOf(m, this.zones)?.id === id).map((m) => m.id));
     this.setZones(this.zones.map((k) => (k.id === id ? next : k)));
     if (next.x !== zone.x || next.z !== zone.z) this.patchSymbols(nudged(this.machines, inside, next.x - zone.x, next.z - zone.z));
-  }
-
-  /** Placement markers made zones around the machines placed from them; those with no room stay, and it is said. */
-  private convertMarkers(ids: readonly string[]): void {
-    let refused = false;
-    for (const id of ids) {
-      const marker = this.markers.find((k) => k.id === id);
-      if (!marker) continue;
-      const rects = this.machines.filter((m) => m.markerId === id).flatMap((m) => this.scene?.rectOf(m) ?? []);
-      const box = [true, false].map((margin) => markerZone(marker, rects, this.grid, margin)).find((b) => zoneFits(b, null, this.zones));
-      if (!box) {
-        refused = true;
-        continue;
-      }
-      this.zones = [...this.zones, this.newZone(box, marker.label)];
-      this.dropMarker(id);
-    }
-    this.scheduleSave();
-    this.layoutNotice = refused ? localize(MSG.zones.markerRefused) : '';
-  }
-
-  private dropMarker(id: string): void {
-    this.markers = this.markers.filter((k) => k.id !== id);
-    this.machines = withoutMarker(this.machines, id);
-    this.scene?.setMarkers(this.markers);
   }
 
   // ------------------------------------------------------------------ undo, redo
@@ -2102,13 +2134,13 @@ export class MfAtelierView extends LitElement {
     this.mappings = doc.mappings ?? [];
     this.thresholds = doc.trsThresholds ?? [];
     this.modelAnimations = doc.modelAnimations ?? {};
-    this.markers = doc.markers ?? [];
+    this.valueAnimations = readValueAnimations(doc.valueAnimations);
+    this.modelBoxes = readModelBoxes(doc.modelBoxes);
     this.zones = doc.zones ?? [];
     this.gridStep = gridStepOf(doc.gridStep);
     this.viewpoints = doc.viewpoints ?? [];
     this.defaultViewpointId = doc.defaultViewpointId ?? '';
     if (JSON.stringify(this.building) !== before.building) this.scene?.setBuilding(this.building);
-    this.scene?.setMarkers(this.markers);
     this.applyDisplay();
     this.applyStateColors();
     this.showStepMachines(before.machines, doc.machines ?? []);
@@ -2233,8 +2265,7 @@ export class MfAtelierView extends LitElement {
     return {
       ...this.display,
       ...this.userDisplay,
-      zones: (this.userDisplay.zones ?? this.display.zones) !== false,
-      bubblesOnHover: this.viewBubblesOnHover ?? this.display.bubblesOnHover === true
+      zones: (this.userDisplay.zones ?? this.display.zones) !== false
     };
   }
 
@@ -2265,7 +2296,7 @@ export class MfAtelierView extends LitElement {
     this.scheduleSave();
   }
 
-  /** A setting of the selected symbol changed in the panel: its model and bubble alone are rebuilt. */
+  /** A setting of the selected symbol changed in the panel: its model and tag alone are rebuilt. */
   private onSymbolPatch(patch: Partial<MachineDef>): void {
     const id = this.selectedId;
     if (!this.inEdit || !id) return;
@@ -2408,42 +2439,16 @@ export class MfAtelierView extends LitElement {
 
   private applyDisplay(): void {
     const shown = this.shownDisplay;
-    // Nothing between the floor and the eye while it is laid out: no roof, and bubbles only under the pointer.
+    // Nothing between the floor and the eye while it is laid out: no roof, no tags.
     const onFloor = this.inEdit && this.tool !== 'select';
     this.scene?.setRoofVisible(shown.roof && !onFloor);
-    this.scene?.setLabelsEnabled(shown.labels && !onFloor);
-    this.scene?.setAlertOnly(shown.alertOnly);
-    // The atelier's own setting (#56), unless the saved view shown has its own.
-    this.scene?.setBubblesOnHover(shown.bubblesOnHover === true || onFloor);
+    this.scene?.setLabelsEnabled(!onFloor);
+    this.scene?.setFloorMarks(shown.floorMarks);
   }
 
-  /**
-   * A bubble moved / resized by hand in edit mode, or back to automatic (null): saved in the atelier (#59). Outside
-   * edit mode, `personal`: the viewer's own bubble, kept in their settings only (winccoa-fra-msp-stma#400).
-   */
-  private onBubbleEdit(id: string, patch: BubblePatch, personal = false): void {
-    if (personal) {
-      savePersonalBubble(this.atelier.id, id, { offset: patch.bubbleOffset, size: patch.bubbleSize });
-      return;
-    }
-    this.machines = this.machines.map((m) => {
-      if (m.id !== id) return m;
-      const next = { ...m };
-      if (patch.bubbleScale === null) delete next.bubbleScale;
-      else if (patch.bubbleScale !== undefined) next.bubbleScale = patch.bubbleScale;
-      if (patch.bubbleSize === null) delete next.bubbleSize;
-      else if (patch.bubbleSize !== undefined) next.bubbleSize = patch.bubbleSize;
-      if (patch.bubbleOffset === null) delete next.bubbleOffset;
-      else if (patch.bubbleOffset !== undefined) next.bubbleOffset = patch.bubbleOffset;
-      return next;
-    });
-    this.scheduleSave();
-  }
-
-  /** Edit toolbar: bubbles always shown, or on hover only — for this atelier and everyone (#56). */
-  private toggleBubblesOnHover(): void {
-    this.display = { ...this.display, bubblesOnHover: !this.shownDisplay.bubblesOnHover };
-    this.viewBubblesOnHover = null;
+  /** Edit panel: which machines are marked on the floor — for this atelier and everyone. */
+  private setFloorMarks(floorMarks: FloorMarks): void {
+    this.display = { ...this.display, floorMarks };
     this.applyDisplay();
     this.scheduleSave();
   }
@@ -2560,9 +2565,7 @@ export class MfAtelierView extends LitElement {
       saveStateFilter(this.stateFilter);
     }
     if (vp.display === undefined) return;
-    const { bubblesOnHover, ...toggles } = parseViewDisplay(vp.display);
-    if (bubblesOnHover !== undefined) this.viewBubblesOnHover = bubblesOnHover;
-    this.userDisplay = { ...this.userDisplay, ...toggles };
+    this.userDisplay = { ...this.userDisplay, ...parseViewDisplay(vp.display) };
     saveDisplayPrefs(this.atelier.id, this.userDisplay);
   }
 
@@ -2633,6 +2636,12 @@ export class MfAtelierView extends LitElement {
   private togglePanel(): void {
     this.panelOpen = !this.panelOpen;
     if (!this.displayOnly) saveViewPrefs(this.atelier.id, { panel: this.panelOpen });
+  }
+
+  /** Zones folded or unfolded in the machine list: remembered for this atelier (the viewer's settings). */
+  private onListFold(folded: string[]): void {
+    this.listFolded = folded;
+    if (!this.displayOnly) saveViewPrefs(this.atelier.id, { folded });
   }
 
   /** "Reset view" button: back to the scene's start, remembered as the viewer's last camera. */
@@ -2713,19 +2722,6 @@ export class MfAtelierView extends LitElement {
     this.setVps(scope, this.vpList(scope).map((v) => (v.id === id ? { ...v, name } : v)), this.vpDefaultId(scope));
   }
 
-  /** This atelier as the user's own default page (their settings), or back to the public one. */
-  private setMyLanding(on: boolean): void {
-    this.myLanding = on;
-    saveDefaultPage(on ? this.atelier.id : undefined);
-  }
-
-  /** This atelier as the public default page (role `edit`); the shell clears it on the others. */
-  private setPublicLanding(on: boolean): void {
-    if (!this.publicViewsWritable) return;
-    this.atelier = { ...this.atelier, landing: on || undefined };
-    this.scheduleSave();
-  }
-
   private buildAtelier(): Atelier {
     return {
       ...this.atelier,
@@ -2736,7 +2732,8 @@ export class MfAtelierView extends LitElement {
       mappings: this.mappings,
       trsThresholds: this.thresholds,
       ...(Object.keys(this.modelAnimations).length > 0 || this.atelier.modelAnimations ? { modelAnimations: this.modelAnimations } : {}),
-      ...(this.markers.length > 0 || this.atelier.markers ? { markers: this.markers } : {}),
+      ...(Object.keys(this.modelBoxes).length > 0 || this.atelier.modelBoxes ? { modelBoxes: this.modelBoxes } : {}),
+      ...(Object.keys(this.valueAnimations).length > 0 || this.atelier.valueAnimations ? { valueAnimations: this.valueAnimations } : {}),
       ...(this.zones.length > 0 || this.atelier.zones ? { zones: this.zones } : {}),
       ...(this.gridStep !== 1 || this.atelier.gridStep ? { gridStep: this.gridStep } : {}),
       viewpoints: this.viewpoints,
@@ -2803,16 +2800,16 @@ export class MfAtelierView extends LitElement {
     if (Array.isArray(imported.mappings)) this.mappings = imported.mappings;
     if (Array.isArray(imported.trsThresholds)) this.thresholds = imported.trsThresholds;
     if (imported.modelAnimations) this.modelAnimations = imported.modelAnimations;
+    if (imported.valueAnimations) this.valueAnimations = readValueAnimations(imported.valueAnimations);
+    if (imported.modelBoxes) this.modelBoxes = readModelBoxes(imported.modelBoxes);
     if (Array.isArray(imported.viewpoints)) this.viewpoints = imported.viewpoints;
     this.defaultViewpointId = imported.defaultViewpointId ?? '';
     if (Array.isArray(imported.machines)) this.machines = imported.machines;
-    if (Array.isArray(imported.markers)) this.markers = imported.markers;
     // The machines are the file's: so are the zones they stand in, none included.
     if (Array.isArray(imported.machines) || imported.zones) this.zones = atelierZones(imported);
     if (imported.gridStep) this.gridStep = gridStepOf(imported.gridStep);
     this.zoneId = null;
     this.scene?.setBuilding(this.building);
-    this.scene?.setMarkers(this.markers);
     this.applyDisplay();
     this.applyStateColors();
     this.rebuildMachines();
@@ -2879,7 +2876,7 @@ export class MfAtelierView extends LitElement {
    * received are given again to the targets rebuilt here.
    */
   private resubscribeDps(): void {
-    const plan = livePlan(this.machines, this.refValues);
+    const plan = livePlan(this.machines, this.refValues, (m, clip) => clip in valueAnimationsOf(this.valueAnimations, modelRef(m)));
     this.dpTargets = plan.targets;
     this.liveInputs = new Map();
     this.liveCauses = new Map();
@@ -3120,6 +3117,13 @@ export class MfAtelierView extends LitElement {
     if (target.kind === 'comm') {
       machine.connected = resolveConnected(raw);
       this.scene?.updateMachineLive(machine.id, { connected: machine.connected });
+      return true;
+    }
+    if (target.kind === 'clip') {
+      if (!target.clip) return false;
+      const clipValues = { ...machine.clipValues, [target.clip]: toNumber(raw) };
+      machine.clipValues = clipValues;
+      this.scene?.updateMachineLive(machine.id, { clipValues });
       return true;
     }
     if (target.kind === 'tilt') {
@@ -3513,64 +3517,9 @@ function viewStyles() {
     .stat--offline {
       --c: var(--theme-color-neutral);
     }
-    .mf-label__resize,
-    .mf-label__reset {
-      display: none;
-    }
-    .mf-label,
-    .mf-dot {
-      /* The fingers drag a bubble or a dot, never the page under it (#399). */
+    .mf-label {
+      /* A finger on a tag taps it; the page under it does not scroll (#399). */
       touch-action: none;
-    }
-    .mf-label--editable {
-      cursor: move;
-      overflow: visible;
-    }
-    /* Outside edit mode, the viewer's own bubble (#400): its handles show under the pointer. */
-    .mf-label--personal:hover {
-      overflow: visible;
-    }
-    .mf-label--editable .mf-label__resize,
-    .mf-label--personal:hover .mf-label__resize {
-      display: block;
-      position: absolute;
-      right: -0.3rem;
-      bottom: -0.3rem;
-      width: 0.8rem;
-      height: 0.8rem;
-      cursor: nwse-resize;
-      background: var(--theme-color-primary);
-      border-radius: 2px;
-    }
-    .mf-label--editable.mf-label--manual .mf-label__reset,
-    .mf-label--personal.mf-label--own:hover .mf-label__reset {
-      display: block;
-      position: absolute;
-      top: -0.6rem;
-      right: -0.6rem;
-      width: 1.2rem;
-      height: 1.2rem;
-      padding: 0;
-      font-size: 0.8rem;
-      line-height: 1;
-      cursor: pointer;
-      color: var(--theme-color-std-text);
-      background: var(--theme-color-2);
-      border: 1px solid var(--theme-color-soft-bdr);
-      border-radius: 50%;
-    }
-    .mf-pin {
-      position: absolute;
-      top: 0;
-      left: 0;
-      display: flex;
-      align-items: flex-end;
-      gap: 0.2rem;
-      /* The icon's tip on the anchor: shifted up by its height, left by half its width. */
-      margin: -2rem 0 0 -1rem;
-      pointer-events: none;
-      z-index: 7;
-      user-select: none;
     }
     /* The name of a zone and the states of its machines, on its front edge. */
     .mf-zone {
@@ -3633,45 +3582,12 @@ function viewStyles() {
     }
     /* The tools of the floor take the pointer through what floats over it. */
     .viewport--layout .mf-label,
-    .viewport--zones .mf-label,
-    .viewport--layout .mf-dot,
-    .viewport--zones .mf-dot {
+    .viewport--zones .mf-label {
       pointer-events: none !important;
     }
     /* While symbols are laid out, the names of the zones are only read. */
     .viewport--layout .mf-zone {
       pointer-events: none;
-    }
-    .mf-pin__icon {
-      color: var(--theme-color-alarm);
-      filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
-    }
-    .mf-pin__name {
-      margin-bottom: 1.2rem;
-      padding: 0.05rem 0.35rem;
-      font-size: 0.75rem;
-      font-weight: 700;
-      white-space: nowrap;
-      color: var(--theme-color-std-text);
-      background: var(--theme-color-2);
-      border: 1px solid var(--theme-color-soft-bdr);
-      border-radius: var(--theme-default-border-radius);
-    }
-    .landing {
-      position: absolute;
-      top: 0.5rem;
-      left: 0.5rem;
-      z-index: 9;
-      display: flex;
-      flex-direction: column;
-      gap: 0.25rem;
-      max-width: 70%;
-      background: var(--theme-color-2);
-      border: 1px solid var(--theme-color-soft-bdr);
-      border-radius: var(--theme-default-border-radius);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-      padding: 0.5rem;
-      font-size: 0.85rem;
     }
     .drawer {
       position: relative;
@@ -3776,20 +3692,6 @@ function viewStyles() {
     .muted {
       color: var(--theme-color-soft-text);
     }
-    .mf-dot {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 0.8rem;
-      height: 0.8rem;
-      border-radius: 50%;
-      background: var(--mf-state, var(--theme-color-primary));
-      border: 2px solid color-mix(in srgb, var(--mf-state, var(--theme-color-primary)) 35%, #fff);
-      box-shadow: 0 0 6px rgba(0, 0, 0, 0.6);
-      pointer-events: auto;
-      cursor: pointer;
-      z-index: 6;
-    }
     .mf-leader {
       position: absolute;
       top: 0;
@@ -3809,137 +3711,33 @@ function viewStyles() {
       opacity: 1;
       z-index: 8;
     }
+    /* A machine's tag (label-manager.ts): its name, edged in the colour of its state; read and tapped only. */
     .mf-label {
       position: absolute;
       top: 0;
       left: 0;
       box-sizing: border-box;
-      /* A bubble sized by hand sets its own width and height (label-manager.ts); its text keeps its size. */
-      width: var(--mf-bubble-w, 13.194em);
-      height: var(--mf-bubble-h, auto);
+      max-width: 14em;
       pointer-events: auto;
       cursor: pointer;
       z-index: 7;
       background: color-mix(in srgb, var(--theme-color-1) 86%, transparent);
-      border: 1px solid var(--mf-state, var(--theme-color-primary));
-      border-left: 3px solid var(--mf-state, var(--theme-color-primary));
+      border: 1px solid color-mix(in srgb, var(--mf-state, var(--theme-color-primary)) 60%, transparent);
+      border-left: 4px solid var(--mf-state, var(--theme-color-primary));
       border-radius: var(--theme-default-border-radius);
-      padding: 0.625em 0.764em;
-      /* One third larger than the first 0.72rem (#59), the same for every bubble: resizing a bubble
-       * changes its box, never its text. */
-      font-size: 0.96rem;
+      padding: 0.2em 0.6em;
+      font-size: 0.875rem;
+      font-weight: 600;
       line-height: 1.35;
+      white-space: nowrap;
       overflow: hidden;
+      text-overflow: ellipsis;
       color: var(--theme-color-std-text);
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
-      display: flex;
-      flex-direction: column;
-      gap: 0.417em;
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.4);
     }
-    .mf-label__name {
-      flex-shrink: 0;
-      font-weight: 600;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .mf-label__lines {
-      display: flex;
-      flex-direction: column;
-      /* A bubble lower than its lines hides the last ones whole, never squashed nor cut in half (#371): a line that
-       * does not fit wraps into a next column, pushed out of sight by a column gap as wide as the bubble. */
-      flex-wrap: wrap;
-      align-items: flex-start;
-      row-gap: 0.417em;
-      column-gap: 100%;
-      width: 100%;
-      min-height: 0;
-      overflow: hidden;
-    }
-    .mf-label__lines > * {
-      flex-shrink: 0;
-      max-width: 100%;
-    }
-    .mf-label__badge:not(:empty) {
-      align-self: flex-start;
-      padding: 0.139em 0.625em;
-      border-radius: 0.972em;
-      font-size: 0.944em;
-      font-weight: 600;
-      color: var(--mf-state, var(--theme-color-primary));
-      border: 1px solid var(--mf-state, var(--theme-color-primary));
-      background: color-mix(in srgb, var(--mf-state) 16%, transparent);
-    }
-    .mf-label__to-place {
-      align-self: flex-start;
-      padding: 0.139em 0.625em;
-      border-radius: 0.417em;
-      font-size: 0.944em;
-      font-weight: 700;
-      color: var(--theme-color-std-text);
-      border: 1px dashed var(--theme-color-warning);
-      background: color-mix(in srgb, var(--theme-color-warning) 22%, transparent);
-    }
-    .mf-dot--to-place {
-      outline: 2px dashed var(--theme-color-warning);
-      outline-offset: 2px;
-    }
-    .mf-label__cause:not(:empty) {
-      font-size: 0.917em;
-      font-weight: 600;
-      color: var(--mf-state, var(--theme-color-std-text));
-      max-width: 100%;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .mf-label__kpi-line {
-      color: var(--theme-color-soft-text);
-      font-variant-numeric: tabular-nums;
-      max-width: 100%;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .mf-label__trs:not(:empty) {
-      align-self: flex-start;
-      padding: 0.139em 0.625em;
-      border-radius: 0.417em;
-      font-size: 1em;
-      font-weight: 700;
-      letter-spacing: 0.02em;
-      color: var(--theme-color-std-text);
-      background: color-mix(in srgb, var(--mf-trs, var(--theme-color-primary)) 22%, transparent);
-      border: 1px solid var(--mf-trs, var(--theme-color-primary));
-    }
-    .mf-label__prod-line {
-      align-self: stretch;
-      padding: 0.278em 0.556em;
-      border-left: 2px solid var(--theme-color-primary);
-      border-radius: 0.278em;
-      background: color-mix(in srgb, var(--theme-color-primary) 14%, transparent);
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .mf-label--dot {
-      width: 0.7rem;
-      height: 0.7rem;
-      padding: 0;
-      gap: 0;
-      border-radius: 50%;
-      background: var(--mf-state, var(--theme-color-primary));
-      border: none;
-    }
-    .mf-label--dot .mf-label__name,
-    .mf-label--dot .mf-label__badge,
-    .mf-label--dot .mf-label__trs,
-    .mf-label--dot .mf-label__cause,
-    .mf-label--dot .mf-label__prod,
-    .mf-label--dot .mf-label__kpi {
-      display: none;
+    .mf-label--to-place {
+      border-style: dashed;
+      border-color: var(--theme-color-warning);
     }
   `;
 }

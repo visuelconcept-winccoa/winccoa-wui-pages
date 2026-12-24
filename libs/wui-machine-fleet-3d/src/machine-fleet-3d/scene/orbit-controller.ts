@@ -260,8 +260,8 @@ export class OrbitController {
   }
 
   /**
-   * The wheel over `el`, laid over the canvas (the layer of the bubbles, dots and pins), zooms the camera as over
-   * the canvas: without it, the pointer resting on a bubble stops the wheel (winccoa-fra-msp-stma#369).
+   * The wheel over `el`, laid over the canvas (the layer of the tags), zooms the camera as over
+   * the canvas: without it, the pointer resting on a tag stops the wheel (winccoa-fra-msp-stma#369).
    */
   addWheelSurface(el: HTMLElement): void {
     el.addEventListener('wheel', this.onWheel, { passive: false });

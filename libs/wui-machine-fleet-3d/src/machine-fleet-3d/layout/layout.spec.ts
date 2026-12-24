@@ -7,7 +7,7 @@ import { EditHistory, HISTORY_MAX, fromHistoryStep, historyStep } from './edit-h
 import { symbolRect, positionAt } from './footprint.js';
 import { layoutGrid } from './geometry.js';
 import { aligned, arranged, duplicated, patched, placed, standardised, turned, type Floor } from './layout-actions.js';
-import { drawnZone, markerZone, movedZone, resizedZone, withoutMarker, zoneFits, zonePartAt } from './zone-edit.js';
+import { drawnZone, movedZone, resizedZone, zoneFits, zonePartAt } from './zone-edit.js';
 
 const BUILDING = { length: 60, width: 40, bays: 2, colStep: 20 };
 const GRID = layoutGrid(BUILDING, 1);
@@ -51,8 +51,8 @@ describe('the layout tools', () => {
   });
 
   it('duplicate a symbol beside it, with a name and an id of its own', () => {
-    const [copy] = duplicated([machine('A', 2, 1, { footprint: [4, 2], markerId: 'k', bubbleOffset: [1, 1] })], ids('A'), FLOOR, ROOM, 7);
-    expect([copy.id, copy.name, copy.markerId, copy.bubbleOffset]).toEqual(['machine-7-0', 'A (2)', undefined, undefined]);
+    const [copy] = duplicated([machine('A', 2, 1, { footprint: [4, 2] })], ids('A'), FLOOR, ROOM, 7);
+    expect([copy.id, copy.name]).toEqual(['machine-7-0', 'A (2)']);
     expect([copy.x, copy.z]).not.toEqual([2, 1]);
   });
 });
@@ -79,15 +79,6 @@ describe('the zones on the grid', () => {
     expect(movedZone(zone, 1.4, -2.6, GRID)).toEqual({ ...zone, x: 1, z: -3 });
     expect(zoneFits({ ...zone, x: 9 }, null, [zone])).toBe(false);
     expect(zoneFits({ ...zone, x: 9 }, 'z', [zone])).toBe(true);
-  });
-
-  it('take the place of a marker, its machines staying where they are', () => {
-    const marker = { id: 'k', label: 'C7', x: 0, z: 0 };
-    const rects = [{ x: 5, z: 2, w: 4, d: 2, angle: 0 }];
-    expect(markerZone(marker, rects, GRID)).toEqual({ x: -1, z: -1, w: 9, d: 5 });
-    expect(markerZone(marker, rects, GRID, false)).toEqual({ x: 0, z: 0, w: 7, d: 3 });
-    expect(markerZone(marker, [], GRID)).toEqual({ x: -2, z: -2, w: 4, d: 4 });
-    expect(withoutMarker([machine('A', 5, 2, { markerId: 'k' })], 'k')).toEqual([machine('A', 5, 2)]);
   });
 });
 

@@ -136,21 +136,12 @@ export const MSG = {
       "Deux zones ne peuvent pas se chevaucher : la zone est restée comme elle était.",
       'Zwei Zonen dürfen sich nicht überlappen: Die Zone blieb unverändert.'
     ),
-    toggle: ml('Zones', 'Zones', 'Zonen'),
-    markers: ml('Markers to convert', 'Repères à convertir', 'Umzuwandelnde Marken'),
-    markersHint: ml(
-      'Zones replace the placement markers. A converted marker becomes a zone around the machines placed from it; no machine moves.',
-      "Les zones remplacent les repères d'implantation. Un repère converti devient une zone autour des machines placées à partir de lui ; aucune machine ne bouge.",
-      'Zonen ersetzen die Platzierungsmarken. Eine umgewandelte Marke wird zu einer Zone um die von ihr aus platzierten Maschinen; keine Maschine bewegt sich.'
+    overlapTyped: ml(
+      'It would overlap another zone: not saved until it fits.',
+      "Elle chevaucherait une autre zone : rien n'est enregistré tant qu'elle ne tient pas.",
+      'Sie würde eine andere Zone überlappen: nicht gespeichert, bis sie passt.'
     ),
-    convert: ml('Make it a zone', 'Convertir en zone', 'In Zone umwandeln'),
-    convertAll: ml('Convert those with machines', 'Convertir ceux qui ont des machines', 'Die mit Maschinen umwandeln'),
-    dropMarker: ml('Remove the marker', 'Retirer le repère', 'Marke entfernen'),
-    markerRefused: ml(
-      'Its zone would overlap another one. Move or resize that zone first, or remove the marker.',
-      "Sa zone en chevaucherait une autre. Déplacez ou redimensionnez d'abord cette zone, ou retirez le repère.",
-      'Ihre Zone würde eine andere überlappen. Verschieben oder verkleinern Sie diese zuerst oder entfernen Sie die Marke.'
-    )
+    toggle: ml('Zones', 'Zones', 'Zonen')
   },
   wizard: {
     title: ml('Add a symbol', 'Ajouter un symbole', 'Symbol hinzufügen'),
@@ -187,19 +178,6 @@ export const MSG = {
       'Autres réglages : configuration du symbole',
       'Alles Weitere wird danach in der Symbolkonfiguration eingestellt.'
     )
-  },
-  bubble: {
-    resize: ml('Resize the bubble', "Redimensionner l'encart", 'Infoblase skalieren'),
-    resetOwn: ml(
-      'Back to the bubble of the atelier (yours dropped)',
-      "Revenir à l'encart de l'atelier (le vôtre est retiré)",
-      'Zurück zur Infoblase der Werkstatt (Ihre entfernt)'
-    ),
-    reset: ml(
-      'Bubble back to its automatic place and size',
-      "Remettre l'encart à sa place et à sa taille automatiques",
-      'Infoblase zurück an automatische Position und Größe'
-    ),
   },
   toPlace: {
     label: ml('To place', 'À placer', 'Zu platzieren'),
@@ -283,12 +261,6 @@ export const MSG = {
     atelier: ml('Atelier', 'Atelier', 'Werkstatt'),
     resetView: ml('Reset the view', 'Réinitialiser la vue', 'Ansicht zurücksetzen'),
     roof: ml('Building roof', 'Toiture du bâtiment', 'Gebäudedach'),
-    labels: ml('Machine labels', 'Étiquettes des machines', 'Maschinenbeschriftungen'),
-    alertsOnly: ml(
-      'Show alerts only',
-      'Afficher seulement les alertes',
-      'Nur Warnungen anzeigen'
-    ),
     viewpoints: ml('Viewpoints', 'Points de vue', 'Ansichtspunkte'),
     stateMappings: ml("State mappings", "Mappings d'état", 'Zustandszuordnungen'),
     importAtelier: ml(
@@ -322,8 +294,6 @@ export const MSG = {
     saveView: ml('Save the view', 'Enregistrer la vue', 'Ansicht speichern'),
     publicViews: ml('Public views', 'Vues publiques', 'Öffentliche Ansichten'),
     myViews: ml('My views', 'Mes vues', 'Meine Ansichten'),
-    myLanding: ml('Welcome atelier: for me', 'Atelier d’accueil : pour moi', 'Start-Atelier: für mich'),
-    publicLanding: ml('Welcome atelier: for everyone', 'Atelier d’accueil : pour tous', 'Start-Atelier: für alle'),
     saveForMe: ml('Save for me', 'Sauver pour moi', 'Für mich speichern'),
     saveForAll: ml('Save for everyone', 'Sauver pour tous', 'Für alle speichern'),
     viewOptions: ml('View options', 'Options de la vue', 'Ansichtsoptionen'),
@@ -341,7 +311,6 @@ export const MSG = {
     ),
     goToView: ml('Go to this view', 'Aller à cette vue', 'Zu dieser Ansicht gehen'),
     deleteViewHeading: ml('Delete the view', 'Supprimer la vue', 'Ansicht löschen'),
-    landing: ml('Welcome atelier', 'Atelier d’accueil', 'Start-Atelier'),
     rename: ml('Rename', 'Renommer', 'Umbenennen'),
     delete: ml('Delete', 'Supprimer', 'Löschen'),
     edit: ml('Edit', 'Éditer', 'Bearbeiten'),
@@ -585,7 +554,7 @@ export const MSG = {
       'Métier (jeu de paramètres du simulateur machines)',
       'Gewerk (Parametersatz des Maschinensimulators)'
     ),
-    fieldLoc: ml('Marker (e.g. C7)', 'Repère (ex. C7)', 'Kennzeichen (z. B. C7)'),
+    fieldLoc: ml('Location (e.g. C7)', 'Emplacement (ex. C7)', 'Standort (z. B. C7)'),
     fieldHeight: ml('Height', 'Hauteur', 'Höhe'),
     appearance: ml('Appearance', 'Apparence', 'Erscheinungsbild'),
     rotationLabel: ml('Rotation (vertical axis)', 'Rotation (axe vertical)', 'Drehung (vertikale Achse)'),
@@ -596,11 +565,12 @@ export const MSG = {
       'Afficher la machine dans la scène 3D',
       'Maschine in der 3D-Szene anzeigen'
     ),
-    displayTitle: ml('Display (bubble & popup)', 'Affichage (bulle & popup)', 'Anzeige (Blase & Popup)'),
+    showName: ml('Show its name over it', 'Afficher son nom au-dessus', 'Namen darüber anzeigen'),
+    displayTitle: ml('Display (popup & dashboard)', 'Affichage (popup & tableau de bord)', 'Anzeige (Popup & Dashboard)'),
     displayHint: ml(
-      "For each piece of information (state, production tracking, parameters and KPI), choose its visibility in the machine bubble and in the popup (on click), and set its display order with the arrows. \"Dashboard\": the process parameters shown as cards on the machine dashboard; the context (article, contract, identities, work order, operation) and the TRS are always shown there.",
-      "Pour chaque information (état, suivi de production, paramètres et KPI), choisissez sa visibilité dans la bulle machine et dans le popup (au clic), et réglez son ordre d'affichage avec les flèches. « Tableau de bord » : les paramètres process affichés en cartes dans le tableau de bord de la machine ; le contexte (article, contrat, identifiants, OF, opération) et le TRS y sont toujours affichés.",
-      'Wählen Sie für jede Information (Zustand, Produktionsverfolgung, Parameter und KPI) ihre Sichtbarkeit in der Maschinenblase und im Popup (beim Klick) und stellen Sie die Anzeigereihenfolge mit den Pfeilen ein. „Dashboard“: die Prozessparameter, die als Karten im Maschinen-Dashboard erscheinen; Kontext (Artikel, Vertrag, Kennungen, Auftrag, Vorgang) und OEE werden dort immer angezeigt.'
+      "For each piece of information (state, production tracking, parameters and KPI), choose its visibility in the popup (on click), and set its display order with the arrows. \"Dashboard\": the process parameters shown as cards on the machine dashboard; the context (article, contract, identities, work order, operation) and the TRS are always shown there.",
+      "Pour chaque information (état, suivi de production, paramètres et KPI), choisissez sa visibilité dans le popup (au clic), et réglez son ordre d'affichage avec les flèches. « Tableau de bord » : les paramètres process affichés en cartes dans le tableau de bord de la machine ; le contexte (article, contrat, identifiants, OF, opération) et le TRS y sont toujours affichés.",
+      'Wählen Sie für jede Information (Zustand, Produktionsverfolgung, Parameter und KPI) ihre Sichtbarkeit im Popup (beim Klick) und stellen Sie die Anzeigereihenfolge mit den Pfeilen ein. „Dashboard“: die Prozessparameter, die als Karten im Maschinen-Dashboard erscheinen; Kontext (Artikel, Vertrag, Kennungen, Auftrag, Vorgang) und OEE werden dort immer angezeigt.'
     ),
     displayFull: ml(
       'At most 10 lines: untick another one first.',
@@ -608,7 +578,6 @@ export const MSG = {
       'Höchstens 10 Zeilen: zuerst eine andere abwählen.'
     ),
     colInformation: ml('Information', 'Information', 'Information'),
-    colBubble: ml('Bubble', 'Bulle', 'Blase'),
     colPopup: ml('Popup', 'Popup', 'Popup'),
     colDashboard: ml('Dashboard', 'Tableau de bord', 'Dashboard'),
     colOrder: ml('Order', 'Ordre', 'Reihenfolge'),
@@ -863,6 +832,41 @@ export const MSG = {
     readOnly: ml('Read-only: your role does not allow this change.', 'Lecture seule : votre rôle ne permet pas ce changement.', 'Nur lesen: Ihre Rolle erlaubt diese Änderung nicht.'),
     saveFailed: ml('The module settings could not be saved.', 'Les paramètres du module n’ont pas pu être enregistrés.', 'Die Moduleinstellungen konnten nicht gespeichert werden.')
   },
+  valueAnim: {
+    title: ml('Animations following a value', 'Animations suivant une valeur', 'Animationen nach einem Wert'),
+    hint: ml(
+      'The value of a datapoint sets where the animation is: its minimum the first frame, its maximum the last (a door that opens, a carriage, a tilt). The range is the same for every symbol of the model; each symbol reads its own datapoint. A state no longer plays it.',
+      "La valeur d'un datapoint fixe où en est l'animation : son minimum la première image, son maximum la dernière (une porte qui s'ouvre, un chariot, une inclinaison). La plage vaut pour tous les symboles du modèle ; chaque symbole lit son propre datapoint. Un état ne la joue plus.",
+      'Der Wert eines Datenpunkts bestimmt, wo die Animation steht: sein Minimum das erste Bild, sein Maximum das letzte (eine Tür, ein Wagen, eine Neigung). Der Bereich gilt für alle Symbole des Modells; jedes Symbol liest seinen eigenen Datenpunkt. Ein Zustand spielt sie nicht mehr.'
+    ),
+    add: ml('Make an animation follow a value…', 'Faire suivre une valeur à une animation…', 'Eine Animation einem Wert folgen lassen…'),
+    remove: ml('Back to the states', 'Rendre aux états', 'Zurück zu den Zuständen'),
+    dp: ml('Datapoint of this symbol', 'Datapoint de ce symbole', 'Datenpunkt dieses Symbols'),
+    min: ml('Value at the first frame', 'Valeur à la première image', 'Wert beim ersten Bild'),
+    max: ml('Value at the last frame', 'Valeur à la dernière image', 'Wert beim letzten Bild'),
+    now: ml('Value now:', 'Valeur actuelle :', 'Aktueller Wert:'),
+    try: ml('Try it out', 'Essayer', 'Ausprobieren'),
+    tryStop: ml('Back to the value', 'Revenir à la valeur', 'Zurück zum Wert')
+  },
+  modelBox: {
+    title: ml('Model box', 'Boîte du modèle', 'Modellbox'),
+    hint: ml(
+      'What is clicked and laid out on the floor of this 3D model, drawn around the symbol. Applies to every symbol with this model in the atelier.',
+      'Ce qui se clique et compte sur le sol de ce modèle 3D, tracé autour du symbole. Vaut pour tous les symboles de ce modèle dans l’atelier.',
+      'Was von diesem 3D-Modell angeklickt wird und auf dem Boden zählt, um das Symbol gezeichnet. Gilt für alle Symbole mit diesem Modell in der Werkstatt.'
+    ),
+    sourceModel: ml('The whole model', 'Le modèle entier', 'Das ganze Modell'),
+    sourceGlb: ml(
+      'The model’s mf-footprint object',
+      'L’objet mf-footprint du modèle',
+      'Das Objekt mf-footprint des Modells'
+    ),
+    sourceAtelier: ml('Set in this atelier', 'Réglée dans cet atelier', 'In dieser Werkstatt eingestellt'),
+    height: ml('Height (m)', 'Hauteur (m)', 'Höhe (m)'),
+    offsetX: ml('Offset X (m)', 'Décalage X (m)', 'Versatz X (m)'),
+    offsetZ: ml('Offset Z (m)', 'Décalage Z (m)', 'Versatz Z (m)'),
+    reset: ml('Back to the model’s box', 'Revenir à la boîte du modèle', 'Zurück zur Box des Modells')
+  },
   edit: {
     start: ml('Edit', 'Éditer', 'Bearbeiten'),
     startHint: ml('Edit the atelier', "Éditer l'atelier", 'Werkstatt bearbeiten'),
@@ -927,14 +931,22 @@ export const MSG = {
       'Der Bildausschnitt, wenn keine Standardansicht festgelegt ist.'
     ),
     editOpening: ml('Choose the opening view…', "Choisir la vue d'ouverture…", 'Startansicht wählen…'),
-    bubbles: ml('Machine bubbles', 'Bulles des machines', 'Maschinen-Sprechblasen'),
-    bubblesOnHover: ml('Show on hover only', 'Afficher seulement au survol', 'Nur beim Überfahren anzeigen'),
     togglesHint: ml(
-      'While you edit, the roof, labels and alerts buttons at the top set the atelier for everyone.',
-      "Pendant l'édition, les boutons toiture, étiquettes et alertes du haut règlent l'atelier pour tous.",
-      'Während der Bearbeitung gelten die Schaltflächen Dach, Beschriftungen und Warnungen oben für alle.'
+      'While you edit, the roof and zones buttons at the top set the atelier for everyone.',
+      "Pendant l'édition, les boutons toiture et zones du haut règlent l'atelier pour tous.",
+      'Während der Bearbeitung gelten die Schaltflächen Dach und Zonen oben für alle.'
     ),
     editMappings: ml('Edit the mappings…', 'Modifier les mappings…', 'Zuordnungen bearbeiten…'),
+    floorMarks: ml('Floor marking', 'Marquage au sol', 'Bodenmarkierung'),
+    floorMarksShown: ml('Machines marked', 'Machines marquées', 'Markierte Maschinen'),
+    floorMarksFaults: ml('In fault', 'En défaut', 'Bei Störung'),
+    floorMarksAbnormal: ml('Out of their normal state', 'Hors état normal', 'Außerhalb des Normalzustands'),
+    floorMarksOff: ml('None', 'Aucune', 'Keine'),
+    floorMarksHint: ml(
+      "A striped band on the floor in the colour of the state, like a safety tape; a new one pulses a few seconds. Not shown while you edit. A machine's normal state is set in its state mapping (none: producing).",
+      "Une bande rayée au sol de la couleur de l'état, comme un ruban de sécurité ; une nouvelle pulse quelques secondes. Masquée pendant l'édition. L'état normal d'une machine se règle dans son mapping d'état (aucun : en production).",
+      'Ein gestreiftes Band am Boden in der Farbe des Zustands, wie ein Absperrband; ein neues pulsiert einige Sekunden. Beim Bearbeiten ausgeblendet. Der Normalzustand einer Maschine wird in ihrer Zustandszuordnung festgelegt (keiner: produzierend).'
+    ),
     libraryEmpty: ml('Nothing imported yet.', 'Rien d’importé pour le moment.', 'Noch nichts importiert.'),
     openCatalog: ml('Open the catalog…', 'Ouvrir le catalogue…', 'Katalog öffnen…'),
     importExport: ml('Import and export', 'Importer et exporter', 'Importieren und exportieren'),
@@ -989,10 +1001,21 @@ export const MSG = {
     viewOnly: ml('View', 'Visualiser', 'Anzeigen'),
     delete: ml('Delete', 'Supprimer', 'Löschen'),
     hidden: ml('Hidden in the scene', 'Masqué dans la scène', 'In der Szene ausgeblendet'),
-    showAgain: ml('Hidden in the scene · show', 'Masqué dans la scène · afficher', 'In der Szene ausgeblendet · anzeigen')
+    showAgain: ml('Hidden in the scene · show', 'Masqué dans la scène · afficher', 'In der Szene ausgeblendet · anzeigen'),
+    noZone: ml('Outside the zones', 'Hors zone', 'Außerhalb der Zonen'),
+    foldAll: ml('Fold every zone', 'Replier toutes les zones', 'Alle Zonen einklappen'),
+    unfoldAll: ml('Unfold every zone', 'Déplier toutes les zones', 'Alle Zonen ausklappen'),
+    frameZone: ml('Frame the zone', 'Cadrer la zone', 'Zone einpassen')
   },
   graphicsCatalog: {
     title: ml('Graphics catalog', 'Catalogue de graphiques', 'Grafikkatalog'),
+    replaceFile: ml(
+      'Replace the file (the symbols keep this resource)',
+      'Remplacer le fichier (les symboles gardent cette ressource)',
+      'Datei ersetzen (die Symbole behalten diese Ressource)'
+    ),
+    replaced: ml('File replaced', 'Fichier remplacé', 'Datei ersetzt'),
+    replaceFailed: ml('The file could not be replaced.', "Le fichier n'a pas pu être remplacé.", 'Die Datei konnte nicht ersetzt werden.'),
     tabGlb: ml('3D objects (GLB)', 'Objets 3D (GLB)', '3D-Objekte (GLB)'),
     tabBillboards: ml('Billboards', 'Billboards', 'Billboards'),
     close: ml('Close', 'Fermer', 'Schließen'),
@@ -1038,6 +1061,13 @@ export const MSG = {
     ),
     name: ml('Name', 'Nom', 'Name'),
     fallbackState: ml('Default state', 'État par défaut', 'Standardzustand'),
+    normalState: ml('Normal state', 'État normal', 'Normalzustand'),
+    normalProducing: ml('Producing (every producing state)', 'En production (tout état de production)', 'Produzierend (jeder Produktionszustand)'),
+    normalStateHint: ml(
+      'Out of its normal state, a machine is marked on the floor (atelier Display tab, « Out of their normal state »).',
+      "Hors de son état normal, une machine est marquée au sol (onglet Affichage de l'atelier, « Hors état normal »).",
+      'Außerhalb ihres Normalzustands wird eine Maschine am Boden markiert (Registerkarte Anzeige der Werkstatt, „Außerhalb des Normalzustands“).'
+    ),
     rulesHeading: ml(
       'Rules (first match wins)',
       'Règles (première correspondance gagne)',
@@ -1240,7 +1270,7 @@ export function siteErrorMsg(text: string): string {
 
 /**
  * Button updating from the site every symbol of the atelier that is a site machine — bindings from the site, position,
- * bubble and atelier settings kept: the re-export of an atelier after the update to 2.2.1 (winccoa-fra-msp-stma#373).
+ * and atelier settings kept: the re-export of an atelier after the update to 2.2.1 (winccoa-fra-msp-stma#373).
  */
 export function siteUpdateAllMsg(n: number): string {
   return localize(ml(

@@ -13,6 +13,10 @@
  *   otherwise. Each instance starts at a random time so identical machines do not move in step.
  *   The atelier may choose another of the model's animations for a state (`Atelier.modelAnimations`);
  *   one gives way to the other in a short fade.
+ * - an animation may **follow a value** instead (`Atelier.valueAnimations`, position mode): held at the frame the value
+ *   sets, moving smoothly to the next one; a state no longer plays it. While it has a value, the nodes it moves are its
+ *   own: the state's animation leaves them alone (a welding arc in `mf-run` follows the current instead); without a
+ *   value, the state's animation moves them as before.
  *
  * Nothing is required: a GLB without these names shows as it is, still and unrecoloured.
  *
@@ -21,7 +25,7 @@
  */
 import {
   type AnimationAction,
-  type AnimationClip,
+  AnimationClip,
   AnimationMixer,
   Color,
   CylinderGeometry,
@@ -45,6 +49,16 @@ export const RUN_CLIP = 'mf-run';
 
 /** Time (s) an animation takes to give way to the next one. */
 const FADE_S = 0.4;
+/** Time constant (s) of an animation following a value on its way to the next one; closer than SETTLED, it is there. */
+const FOLLOW_S = 0.2;
+const SETTLED = 0.001;
+
+/** An animation following a value, posed: where it is shown (0..1) and where it goes. */
+interface Drive {
+  action: AnimationAction;
+  at: number;
+  target: number;
+}
 
 /** What the model does: a clip, played or held, in a loop or once; `null`: it holds the pose it has. */
 interface Motion {
@@ -94,6 +108,16 @@ export class ModelInstance {
   private wanted: Motion | null | undefined;
   private tried: Motion | null = null;
   private shown = '';
+  /** The state shown last, to choose its animation again when the animations following a value change. */
+  private lastState: { color: string; running: boolean; chosen?: StateAnimation } | null = null;
+  /** The animations following a value, and where their value sets them (null: unknown, not posed). */
+  private followed: ReadonlyMap<string, number | null> = new Map();
+  /** One of them set by hand, to see it (the edit panel). */
+  private triedDrive: { clip: string; progress: number } | null = null;
+  private readonly drives = new Map<string, Drive>();
+  /** The nodes the animations following a value move while they have one, and the state clips without them. */
+  private mask: ReadonlySet<string> = new Set();
+  private readonly masked = new Map<AnimationClip, AnimationClip>();
 
   constructor(model: LoadedModel, accent?: string) {
     this.clips = model.animations;
@@ -111,7 +135,9 @@ export class ModelInstance {
 
   /** True while the model moves: an animation plays, or gives way to another. */
   get animating(): boolean {
-    return this.fadeLeft > 0 || Boolean(this.action && !this.action.paused);
+    if (this.fadeLeft > 0 || Boolean(this.action && !this.action.paused)) return true;
+    for (const d of this.drives.values()) if (d.at !== d.target) return true;
+    return false;
   }
 
   /**
@@ -120,11 +146,12 @@ export class ModelInstance {
    */
   setState(color: string, running: boolean, chosen?: StateAnimation): void {
     if (this.led) this.led.material = ledMaterial(color);
+    this.lastState = { color, running, chosen };
     const first = this.wanted === undefined;
     if (chosen?.clip === '') this.wanted = null;
-    else if (chosen && this.clip(chosen.clip)) this.wanted = { clip: chosen.clip, once: Boolean(chosen.once), paused: false };
+    else if (chosen && this.stateClip(chosen.clip)) this.wanted = { clip: chosen.clip, once: Boolean(chosen.once), paused: false };
     else {
-      const run = this.clip(RUN_CLIP) ?? this.clips[0];
+      const run = this.stateClip(RUN_CLIP) ?? this.clips.find((c) => !this.followed.has(c.name));
       this.wanted = run ? { clip: run.name, once: false, paused: !running } : null;
     }
     if (!this.tried) this.show(this.wanted, first);
@@ -132,16 +159,41 @@ export class ModelInstance {
 
   /** Play an animation whatever the state, to see it (`null`: back to the state's). */
   tryOut(animation: StateAnimation | null): void {
-    this.tried = animation && this.clip(animation.clip) ? { clip: animation.clip, once: Boolean(animation.once), paused: false } : null;
+    this.tried = animation && this.stateClip(animation.clip) ? { clip: animation.clip, once: Boolean(animation.once), paused: false } : null;
     this.shown = '';
     this.show(this.tried ?? this.wanted ?? null, false);
+  }
+
+  /**
+   * The animations following a value, and where it sets each one (0..1; null: no value yet, the model as built). A new
+   * one is posed at once, a known one moves there smoothly (`advance`). A state no longer plays them.
+   */
+  setDrives(followed: ReadonlyMap<string, number | null>): void {
+    const before = this.followed;
+    this.followed = new Map([...followed].filter(([clip]) => this.clip(clip)));
+    const changed = before.size !== this.followed.size || [...this.followed.keys()].some((c) => !before.has(c));
+    if (changed) this.chooseAgain();
+    this.pose();
+  }
+
+  /** Set an animation following a value by hand, to see it (`null`: back to its value). */
+  tryDrive(clip: string, progress: number | null): void {
+    this.triedDrive = progress === null ? null : { clip, progress: Math.min(1, Math.max(0, progress)) };
+    this.pose(clip);
   }
 
   /** Advance the animations by `dt` seconds, and compose the matrices of the nodes they moved. */
   advance(dt: number): void {
     if (!this.animating) return;
+    const follow = 1 - Math.exp(-dt / FOLLOW_S);
+    for (const d of this.drives.values()) {
+      if (d.at === d.target) continue;
+      d.at += (d.target - d.at) * follow;
+      if (Math.abs(d.target - d.at) < SETTLED) d.at = d.target;
+      d.action.time = d.at * d.action.getClip().duration;
+    }
     this.mixer?.update(dt);
-    const moved = [...this.fading];
+    const moved = [...this.fading, ...[...this.drives.values()].map((d) => d.action)];
     this.fadeLeft = Math.max(0, this.fadeLeft - dt);
     if (this.fadeLeft === 0) {
       // Out of the mix: the nodes only they moved are back where the model has them.
@@ -156,6 +208,107 @@ export class ModelInstance {
     return this.clips.find((c) => c.name === name);
   }
 
+  /** A clip a state may play: in the model, not following a value, without the nodes those with a value move. */
+  private stateClip(name: string): AnimationClip | undefined {
+    const base = this.followed.has(name) ? undefined : this.clip(name);
+    if (!base || this.mask.size === 0) return base;
+    let clip = this.masked.get(base);
+    if (!clip) {
+      const tracks = base.tracks.filter((t) => !this.mask.has(PropertyBinding.parseTrackName(t.name).nodeName ?? ''));
+      clip = new AnimationClip(base.name, base.duration, tracks);
+      this.masked.set(base, clip);
+    }
+    return clip;
+  }
+
+  /**
+   * The nodes of the animations following a value that have one: when they change, the state's animation is played
+   * again without them (or with them all, none left) — from a new start, once.
+   */
+  private remask(): void {
+    const mask = new Set<string>();
+    for (const d of this.drives.values()) for (const t of d.action.getClip().tracks) mask.add(PropertyBinding.parseTrackName(t.name).nodeName ?? '');
+    if (mask.size === this.mask.size && [...mask].every((n) => this.mask.has(n))) return;
+    this.action?.stop();
+    this.action = null;
+    for (const action of this.fading) action.stop();
+    this.fading.clear();
+    this.fadeLeft = 0;
+    for (const clip of this.masked.values()) this.mixer?.uncacheClip(clip);
+    this.masked.clear();
+    this.mask = mask;
+    this.shown = '';
+    if (this.tried) this.show(this.tried, false);
+    else if (this.lastState) this.setState(this.lastState.color, this.lastState.running, this.lastState.chosen);
+    this.mixer?.update(0);
+    for (const clip of this.clips) for (const node of this.nodesOf(clip)) node.updateMatrix();
+  }
+
+  /** The state's animation chosen again: one that now follows a value is let go of first. */
+  private chooseAgain(): void {
+    const playing = this.action?.getClip().name;
+    if (playing !== undefined && this.followed.has(playing)) {
+      this.action?.stop();
+      this.action = null;
+    }
+    for (const action of [...this.fading]) {
+      if (!this.followed.has(action.getClip().name)) continue;
+      action.stop();
+      this.fading.delete(action);
+    }
+    if (this.tried && this.followed.has(this.tried.clip)) this.tried = null;
+    this.shown = '';
+    if (this.lastState) this.setState(this.lastState.color, this.lastState.running, this.lastState.chosen);
+  }
+
+  /**
+   * The animations following a value posed: a new one (or `now`, tried by hand) at once, a known one on its way; one
+   * without a value, or no longer following one, let go of — its nodes back as the model has them.
+   */
+  private pose(now?: string): void {
+    if (!this.mixer) return;
+    const posed: AnimationAction[] = [];
+    for (const [clip, d] of [...this.drives]) {
+      if (this.targetOf(clip) !== null) continue;
+      d.action.stop();
+      this.drives.delete(clip);
+      posed.push(d.action);
+    }
+    for (const clip of this.followed.keys()) {
+      const target = this.targetOf(clip);
+      const source = this.clip(clip);
+      if (target === null || !source) continue;
+      const d = this.drives.get(clip);
+      if (d && clip !== now) {
+        d.target = target;
+        continue;
+      }
+      const action = d?.action ?? this.mixer.clipAction(source);
+      if (!d) {
+        action.reset();
+        action.setLoop(LoopOnce, 1);
+        action.clampWhenFinished = true;
+        action.setEffectiveWeight(1);
+        action.play();
+        action.paused = true;
+      }
+      action.time = target * source.duration;
+      this.drives.set(clip, { action, at: target, target });
+      posed.push(action);
+    }
+    if (posed.length === 0) return;
+    this.mixer.update(0);
+    for (const action of posed) for (const node of this.nodesOf(action.getClip())) node.updateMatrix();
+    this.remask();
+  }
+
+  /** Where an animation following a value goes: set by hand, else its value's place. */
+  private targetOf(clip: string): number | null {
+    if (!this.followed.has(clip)) return null;
+    if (this.triedDrive?.clip === clip) return this.triedDrive.progress;
+    return this.followed.get(clip) ?? null;
+  }
+
   /** `first`: the state the machine is in when it appears — a clip played once is already over. */
   private show(motion: Motion | null, first: boolean): void {
     const key = motion ? `${motion.clip}|${motion.once}|${motion.paused}` : '-';
@@ -165,7 +318,7 @@ export class ModelInstance {
       if (this.action) this.action.paused = true;
       return;
     }
-    const clip = this.clip(motion.clip);
+    const clip = this.stateClip(motion.clip);
     if (!clip || !this.mixer) return;
     const next = this.mixer.clipAction(clip);
     const before = this.action;

@@ -8,7 +8,7 @@
  *   known (#376), not with its bindings left out first and redone at their answer.
  * - **One group per machine**: a change sends that machine's values only (a `dpConnect` sends every value it follows
  *   at each change), and a reference naming another datapoint redoes that machine only.
- * - **The lines shown only** — in the bubble or the popup — and the context ones: the others show nowhere in the view,
+ * - **The lines shown only** — in the popup — and the context ones: the others show nowhere in the view,
  *   the machine dashboard follows its own when it opens.
  * - **The tables** (a line's `lookup`, #373) apart, never in a group (winccoa-wui-pages#107).
  */
@@ -19,7 +19,7 @@ import { isContextParam } from './dashboard-lines.js';
 import { normDp } from './data/dp-utils.js';
 import { shownSlots } from './types.js';
 
-export type DpKind = 'input' | 'kpi' | 'kpiCalc' | 'cause' | 'workOrder' | 'operation' | 'alarmCode' | 'comm' | 'tilt' | 'ref';
+export type DpKind = 'input' | 'kpi' | 'kpiCalc' | 'cause' | 'workOrder' | 'operation' | 'alarmCode' | 'comm' | 'tilt' | 'clip' | 'ref';
 
 /** What a datapoint's value feeds, on one machine. */
 export interface DpTarget {
@@ -34,6 +34,8 @@ export interface DpTarget {
   input?: string;
   /** For kind 'cause': the rank of the stop-cause source. */
   cause?: number;
+  /** For kind 'clip': the animation of the machine's model this value sets (`MachineDef.clipDps`). */
+  clip?: string;
 }
 
 /** DP-name prefix used by the kpiCalc manager for its per-KPI datapoints. */
@@ -53,12 +55,12 @@ export function machineGroup(id: string): string {
 }
 
 /**
- * The lines of a machine the view follows: those shown in its bubble or its popup, and the context ones (article,
+ * The lines of a machine the view follows: those shown in its popup, and the context ones (article,
  * contract… and the fixed identities).
  */
 export function followedLines(m: MachineDef): Set<string> {
   const out = new Set<string>();
-  for (const s of shownSlots(m)) if (s.kind === 'param' && s.param && (s.inBubble || s.inPopup)) out.add(s.param.key);
+  for (const s of shownSlots(m)) if (s.kind === 'param' && s.param && s.inPopup) out.add(s.param.key);
   for (const k of m.kpis ?? []) if (isContextParam(k)) out.add(k.key);
   return out;
 }
@@ -88,9 +90,14 @@ export interface LivePlan {
 
 /**
  * What to follow for `machines`, their references naming what `refValues` says (normalized reference → datapoint
- * named, '' for none; absent: not known yet).
+ * named, '' for none; absent: not known yet). `followsValue`: whether an animation of a machine's model follows a value
+ * (`Atelier.valueAnimations`) — the datapoint of one that no longer does is not followed.
  */
-export function livePlan(machines: readonly MachineDef[], refValues: ReadonlyMap<string, string>): LivePlan {
+export function livePlan(
+  machines: readonly MachineDef[],
+  refValues: ReadonlyMap<string, string>,
+  followsValue: (m: MachineDef, clip: string) => boolean = () => true
+): LivePlan {
   const plan: LivePlan = { groups: new Map(), targets: new Map(), tables: new Set(), refs: [], waiting: new Set(), unresolved: [] };
   const refs = new Set<string>();
   const add = (dpe: string, target: DpTarget, dps?: string[]): void => {
@@ -142,6 +149,7 @@ export function livePlan(machines: readonly MachineDef[], refValues: ReadonlyMap
       [m.tiltDp, 'tilt']
     ];
     for (const [dp, kind] of infoDps) if (dp) add(dp, { machineId: m.id, kind }, dps);
+    for (const [clip, dp] of Object.entries(m.clipDps ?? {})) if (dp && followsValue(def, clip)) add(dp, { machineId: m.id, kind: 'clip', clip }, dps);
     // OF, operation, alarm code through a reference without a value (#376).
     if (def.workOrderDp && !m.workOrderDp) unresolved.fields.push('workOrder');
     if (def.operationDp && !m.operationDp) unresolved.fields.push('operation');

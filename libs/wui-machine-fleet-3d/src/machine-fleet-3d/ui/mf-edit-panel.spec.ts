@@ -111,7 +111,7 @@ describe('mf-edit-panel', () => {
       { key: 'ok', label: 'Run', color: '#0f0', running: true },
       { key: 'maint', label: 'Maint', color: '#00f' }
     ];
-    const animations = { clips: ['mf-run', 'hood'], states, chosen: { ok: { clip: 'gone' }, maint: { clip: 'hood' } }, trying: null };
+    const animations = { clips: ['mf-run', 'hood'], states, chosen: { ok: { clip: 'gone' }, maint: { clip: 'hood' } }, trying: null, ranges: {}, clipDps: {}, clipValues: {}, tryingValue: null };
     const { el, told } = await mount({ machine, animations });
     const table = el.shadowRoot?.querySelector('mf-state-animations') as LitElement;
     await table.updateComplete;

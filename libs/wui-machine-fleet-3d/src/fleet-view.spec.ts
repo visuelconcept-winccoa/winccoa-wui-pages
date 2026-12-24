@@ -82,6 +82,7 @@ vi.mock('./machine-fleet-3d/ui/mf-edit-panel.js', () => ({}));
 vi.mock('./machine-fleet-3d/ui/mf-graphics-catalog.js', () => ({}));
 vi.mock('./machine-fleet-3d/ui/mf-machine-dashboard.js', () => ({}));
 vi.mock('./machine-fleet-3d/ui/mf-machine-dialog.js', () => ({}));
+vi.mock('./machine-fleet-3d/ui/mf-dp-field.js', () => ({}));
 vi.mock('./machine-fleet-3d/ui/mf-state-mapping-dialog.js', () => ({}));
 vi.mock('./machine-fleet-3d/ui/mf-trs-thresholds-dialog.js', () => ({}));
 vi.mock('@visuelconcept-winccoa/wui-kit/ui/wui-confirm-dialog.js', () => ({}));
@@ -106,7 +107,7 @@ const ATELIER = {
   id: 'usinage',
   name: 'Atelier usinage',
   building: { length: 120, width: 80, height: 12, bays: 2, roofType: 'flat', colStep: 20 },
-  display: { roof: true, labels: true, alertOnly: false },
+  display: { roof: true },
   mappings: [],
   machines: [
     { id: 'm1', name: 'Tour 1', type: 'tour', x: 0, z: 0, state: 'ok', stateDp: 'Sim_m1.state', kpis: [] },
@@ -218,10 +219,10 @@ describe('<wui-fleet-3d-view>', () => {
     expect(live.subscribed).toBe(2);
     expect(inner?.shadowRoot?.textContent).toContain('Atelier usinage');
     const shown = icons(el);
-    for (const absent of ['arrow-left', 'pen', 'trashcan', 'move', 'upload', 'download', 'box-open', 'building1', 'configuration', 'screenshot']) {
+    for (const absent of ['arrow-left', 'pen', 'trashcan', 'move', 'upload', 'download', 'box-open', 'building1', 'configuration', 'screenshot', 'label', 'warning']) {
       expect(shown, absent).not.toContain(absent);
     }
-    for (const present of ['undo', 'home', 'label', 'warning', 'app-menu', 'maximize', 'zoom-in']) {
+    for (const present of ['undo', 'home', 'app-menu', 'maximize', 'zoom-in']) {
       expect(shown, present).toContain(present);
     }
     expect(inner?.shadowRoot?.querySelector('mf-ai-prompt')).toBeNull();
@@ -233,7 +234,7 @@ describe('<wui-fleet-3d-view>', () => {
     const saves: Event[] = [];
     el.addEventListener('wui:save', (e) => saves.push(e));
     view(el)?.addEventListener('wui:save', (e) => saves.push(e));
-    (view(el)?.shadowRoot?.querySelector('ix-icon-button[icon="label"]') as HTMLElement).click();
+    (view(el)?.shadowRoot?.querySelector('ix-icon-button[icon="home"]') as HTMLElement).click();
     await tick(700);
     expect(saves).toEqual([]);
   });

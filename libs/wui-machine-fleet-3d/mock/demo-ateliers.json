@@ -13,9 +13,7 @@
       "navCorner": "bottom-right"
     },
     "display": {
-      "roof": true,
-      "labels": true,
-      "alertOnly": false
+      "roof": true
     },
     "machines": [
       {
@@ -33,8 +31,7 @@
             "key": "temp",
             "label": "Température",
             "value": 852,
-            "unit": "°C",
-            "showInBubble": true
+            "unit": "°C"
           },
           {
             "key": "cycle",
@@ -60,8 +57,7 @@
             "key": "temp",
             "label": "Température",
             "value": 610,
-            "unit": "°C",
-            "showInBubble": true
+            "unit": "°C"
           }
         ]
       },
@@ -80,8 +76,7 @@
             "key": "tension",
             "label": "Tension",
             "value": 24.5,
-            "unit": "V",
-            "showInBubble": true
+            "unit": "V"
           },
           {
             "key": "intensite",
@@ -112,8 +107,7 @@
             "key": "tension",
             "label": "Tension",
             "value": 23.1,
-            "unit": "V",
-            "showInBubble": true
+            "unit": "V"
           },
           {
             "key": "intensite",
@@ -154,8 +148,7 @@
             "key": "vitesseBroche",
             "label": "Vitesse broche",
             "value": 1450,
-            "unit": "tr/min",
-            "showInBubble": true
+            "unit": "tr/min"
           },
           {
             "key": "vitesseAvance",
@@ -189,8 +182,7 @@
             "key": "vitesseBroche",
             "label": "Vitesse broche",
             "value": 0,
-            "unit": "tr/min",
-            "showInBubble": true
+            "unit": "tr/min"
           },
           {
             "key": "vitesseAvance",
@@ -224,8 +216,7 @@
             "key": "vitesseBroche",
             "label": "Vitesse broche",
             "value": 320,
-            "unit": "tr/min",
-            "showInBubble": true
+            "unit": "tr/min"
           },
           {
             "key": "vitesseAvance",
@@ -259,8 +250,7 @@
             "key": "vitesseBroche",
             "label": "Vitesse broche",
             "value": 0,
-            "unit": "tr/min",
-            "showInBubble": true
+            "unit": "tr/min"
           },
           {
             "key": "vitesseAvance",
@@ -284,8 +274,7 @@
             "key": "parts",
             "label": "Pièces",
             "value": 56,
-            "unit": "",
-            "showInBubble": true
+            "unit": ""
           }
         ]
       }

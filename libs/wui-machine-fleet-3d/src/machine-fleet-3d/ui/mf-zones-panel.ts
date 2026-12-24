@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The zones tab of the edit panel: the atelier's zones, the selected one's settings, and the placement markers left by
- * an atelier laid out before the zones, each made a zone or removed. Keeps only a name being typed; the atelier view
+ * The zones tab of the edit panel: the atelier's zones and the selected one's settings. Keeps only a name being typed; the atelier view
  * does what it asks for (`wui:zones`, a {@link ZonesAsk}).
  */
 import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
@@ -11,7 +10,7 @@ import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { zoneOf } from '@visuelconcept-winccoa/wui-fleet-core/zones.js';
-import type { MachineDef, PlacementMarker, Zone } from '../types.js';
+import type { MachineDef, Zone } from '../types.js';
 import { MSG, localize, localizeDir, machineCountMsg } from '../i18n.js';
 import { nameTaken } from '../symbol-names.js';
 import { ZONE_MIN } from '../layout/zone-edit.js';
@@ -20,10 +19,7 @@ import { PART_STYLES, metres } from './panel-parts.js';
 export type ZonesAsk =
   | { do: 'select'; id: string | null }
   | { do: 'patch'; id: string; patch: Partial<Omit<Zone, 'id'>> }
-  | { do: 'delete'; id: string }
-  /** The markers to make zones, or the one to remove. */
-  | { do: 'convert'; markers: string[] }
-  | { do: 'drop-marker'; id: string };
+  | { do: 'delete'; id: string };
 
 @customElement('mf-zones-panel')
 export class MfZonesPanel extends LitElement {
@@ -54,9 +50,10 @@ export class MfZonesPanel extends LitElement {
 
   @property({ attribute: false }) zones: readonly Zone[] = [];
   @property({ attribute: false }) machines: readonly MachineDef[] = [];
-  @property({ attribute: false }) markers: readonly PlacementMarker[] = [];
   /** The zone selected here or in the scene. */
   @property({ attribute: false }) selected: string | null = null;
+  /** The selected zone as typed over another one, not saved: its fields show it, marked invalid. */
+  @property({ attribute: false }) draft: Zone | null = null;
 
   /** A name typed and refused (empty, or taken): shown with its error, not told. */
   @state() private refusedName: string | null = null;
@@ -68,7 +65,6 @@ export class MfZonesPanel extends LitElement {
   override render(): TemplateResult {
     const count = (zone: Zone): number => this.machines.filter((m) => zoneOf(m, this.zones) === zone).length;
     return html`
-      ${this.markers.length > 0 ? this.renderMarkers() : nothing}
       ${this.zones.length === 0
         ? html`<p class="hint">${localizeDir(MSG.zones.none)}</p>`
         : html`<ul>
@@ -118,14 +114,22 @@ export class MfZonesPanel extends LitElement {
         ${this.number(zone, 'x', MSG.layout.posX)} ${this.number(zone, 'z', MSG.layout.posZ)}
         ${this.number(zone, 'w', MSG.layout.width, ZONE_MIN)} ${this.number(zone, 'd', MSG.layout.depth, ZONE_MIN)}
       </div>
+      ${this.typed(zone) ? html`<p class="alert" role="alert">${localizeDir(t.overlapTyped)}</p>` : nothing}
       <ix-button variant="secondary" icon="trashcan" @click=${() => this.ask({ do: 'delete', id: zone.id })}>${localize(t.remove)}</ix-button>
       <p class="hint">${localizeDir(t.removeHint)}</p>
     </div>`;
   }
 
+  /** The zone as typed over another one, when it is this one. */
+  private typed(zone: Zone): Zone | null {
+    return this.draft?.id === zone.id ? this.draft : null;
+  }
+
   private number(zone: Zone, key: 'x' | 'z' | 'w' | 'd', label: MultiLangString, min?: number): TemplateResult {
-    const value = metres(zone[key]);
+    const typed = this.typed(zone);
+    const value = metres((typed ?? zone)[key]);
     return html`<ix-number-input
+      class=${typed ? 'ix-invalid' : ''}
       label=${localize(label)}
       min=${min ?? nothing}
       step="0.5"
@@ -137,29 +141,6 @@ export class MfZonesPanel extends LitElement {
         this.ask({ do: 'patch', id: zone.id, patch: { [key]: next } });
       }}
     ></ix-number-input>`;
-  }
-
-  private renderMarkers(): TemplateResult {
-    const t = MSG.zones;
-    const bound = (k: PlacementMarker): number => this.machines.filter((m) => m.markerId === k.id).length;
-    const used = this.markers.filter((k) => bound(k) > 0);
-    return html`<div class="part markers">
-      <ix-typography format="h5">${localizeDir(t.markers)}</ix-typography>
-      <p class="hint">${localizeDir(t.markersHint)}</p>
-      <ul>
-        ${this.markers.map(
-          (k) => html`<li class="item">
-            <span class="item__name" title=${k.label}>${k.label}</span>
-            <span class="item__note">${machineCountMsg(bound(k))}</span>
-            <ix-icon-button ghost size="16" icon="zone" title=${localize(t.convert)} aria-label=${localize(t.convert)} @click=${() => this.ask({ do: 'convert', markers: [k.id] })}></ix-icon-button>
-            <ix-icon-button ghost size="16" icon="trashcan" title=${localize(t.dropMarker)} aria-label=${localize(t.dropMarker)} @click=${() => this.ask({ do: 'drop-marker', id: k.id })}></ix-icon-button>
-          </li>`
-        )}
-      </ul>
-      ${used.length > 0
-        ? html`<ix-button variant="secondary" @click=${() => this.ask({ do: 'convert', markers: used.map((k) => k.id) })}>${localize(t.convertAll)}</ix-button>`
-        : nothing}
-    </div>`;
   }
 
   /** Empty, or why the name is refused: required, and unique — the filter bar tells the zones by it. */

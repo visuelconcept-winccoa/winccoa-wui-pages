@@ -133,17 +133,16 @@ export function conflictOf(def: MachineDef, existing: readonly MachineDef[]): Ma
 }
 
 /**
- * Fields of the symbol in place that a replacement keeps: where it is, whether it is still to place, and its
- * bubble's place and size (winccoa-fra-msp-stma#371).
+ * Fields of the symbol in place that a replacement keeps: where it is, and whether it is still to place.
  */
-const POSITION_FIELDS = ['x', 'y', 'z', 'rotationY', 'footprint', 'markerId', 'bubbleOffset', 'bubbleSize', 'bubbleScale', 'toPlace'] as const;
+const POSITION_FIELDS = ['x', 'y', 'z', 'rotationY', 'footprint', 'toPlace'] as const;
 
 /**
  * Fields a workcenter's export defines (winccoa-fra-msp-stma#337): the machine's data — its state and the inputs of
  * its mapping, its references, its stop causes and where they are sent, its work order, operation and alarms, its
  * process lines, its computed KPIs, its site labels and links. A symbol replaced by an export takes these (and
  * loses those the export no longer gives), and keeps everything else as set in the atelier: name, representation,
- * colour, free tags, dashboards, minimum stop, bubble, position. Re-exporting a workcenter after an update changes
+ * colour, free tags, dashboards, minimum stop, position. Re-exporting a workcenter after an update changes
  * the bindings, never what the atelier was made into (winccoa-fra-msp-stma#373).
  */
 export const EXPORT_FIELDS = [
@@ -199,7 +198,7 @@ export interface SymbolImportPlan {
 /**
  * The atelier after an import: the replaced symbols at their position, the new ones with the id of the file
  * (a workcenter's machine, found again by a later import) or `machine-<stamp>-<n>`, "à placer" at the centre
- * of the floor and bound to no marker; every name unique in the atelier (#276, the first free « (n) »); the
+ * of the floor; every name unique in the atelier (#276, the first free « (n) »); the
  * file's state mappings the atelier lacks added. `focus`: the first symbol added, else the first replaced.
  */
 export function applyImport(

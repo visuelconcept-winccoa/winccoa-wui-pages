@@ -4,7 +4,7 @@
 /**
  * Modal dialog to edit one machine: identity + geometry, the state-datapoint
  * binding (with a selectable state mapping), its parameters, each bound to a
- * datapoint, and what its bubble and popup show (at most MAX_SHOWN lines each).
+ * datapoint, and what its popup and its dashboard show (at most MAX_SHOWN lines each).
  */
 import type { OaRxJsApi } from '@etm-professional-control/oa-rx-js-api';
 import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
@@ -525,7 +525,6 @@ export class MfMachineDialog extends LitElement {
       type: 'TRS',
       window: DEFAULT_TRS_WINDOW,
       refreshMin: DEFAULT_TRS_REFRESH_MIN,
-      showInBubble: (this.working.kpiCalcs ?? []).length === 0,
       showInPopup: true,
       archive: true
     };
@@ -649,6 +648,9 @@ export class MfMachineDialog extends LitElement {
       ${this.labeledToggle(localize(MSG.machineDialog.showInScene), !m.hidden, (v) =>
         this.patch({ hidden: !v })
       )}
+      ${this.labeledToggle(localize(MSG.machineDialog.showName), m.showName === true, (v) =>
+        this.patch({ showName: v ? true : undefined })
+      )}
     `;
   }
 
@@ -669,7 +671,7 @@ export class MfMachineDialog extends LitElement {
     `;
   }
 
-  /** "Affichage" tab — visibility (bubble / popup) and order for every info item. */
+  /** "Affichage" tab — visibility (popup / dashboard) and order for every info item. */
   private renderDisplay(): TemplateResult {
     const slots = shownSlots(this.working);
     const ticks = dashboardTicks(this.working, slots);
@@ -681,7 +683,6 @@ export class MfMachineDialog extends LitElement {
       </div>
       <div class="disp-row disp-row--head">
         <span class="disp-label">${localizeDir(MSG.machineDialog.colInformation)}</span>
-        <span class="disp-tog">${localizeDir(MSG.machineDialog.colBubble)}<br />${shown.bubble} / ${MAX_SHOWN}</span>
         <span class="disp-tog">${localizeDir(MSG.machineDialog.colPopup)}<br />${shown.popup} / ${MAX_SHOWN}</span>
         <span class="disp-tog">${localizeDir(MSG.machineDialog.colDashboard)}<br />${shown.dashboard} / ${MAX_SHOWN}</span>
         <span class="disp-ord">${localizeDir(MSG.machineDialog.colOrder)}</span>
@@ -694,11 +695,10 @@ export class MfMachineDialog extends LitElement {
     slot: DisplaySlot,
     i: number,
     count: number,
-    shown: { bubble: number; popup: number; dashboard: number },
+    shown: { popup: number; dashboard: number },
     ticks: Map<string, boolean>
   ): TemplateResult {
     // A line not shown yet cannot be ticked once MAX_SHOWN lines are: untick another first.
-    const bubbleFull = !slot.inBubble && shown.bubble >= MAX_SHOWN;
     const popupFull = !slot.inPopup && shown.popup >= MAX_SHOWN;
     const inDashboard = ticks.get(slot.ref) === true;
     const dashboardFull = !inDashboard && shown.dashboard >= MAX_SHOWN;
@@ -708,14 +708,6 @@ export class MfMachineDialog extends LitElement {
         <span class="disp-label">
           ${slot.label}<em class="disp-kind">${DISPLAY_KIND_LABEL[slot.kind]}</em>
         </span>
-        <ix-toggle
-          class="disp-tog"
-          hide-text
-          ?checked=${slot.inBubble}
-          ?disabled=${bubbleFull}
-          title=${bubbleFull ? fullTitle : ''}
-          @checkedChange=${(e: IxCheckedEvent) => this.patchDisplay(slot.ref, { inBubble: e.detail })}
-        ></ix-toggle>
         <ix-toggle
           class="disp-tog"
           hide-text
@@ -765,7 +757,6 @@ export class MfMachineDialog extends LitElement {
     const ticks = dashboardTicks(this.working, slots);
     return slots.map((s) => ({
       ref: s.ref,
-      inBubble: s.inBubble,
       inPopup: s.inPopup,
       ...(ticks.has(s.ref) ? { inDashboard: ticks.get(s.ref) } : {})
     }));
@@ -1502,7 +1493,7 @@ function extraStyles(): ReturnType<typeof css> {
     }
     .disp-row {
       display: grid;
-      grid-template-columns: 1fr 4rem 4rem 5.5rem 4.5rem;
+      grid-template-columns: 1fr 4rem 5.5rem 4.5rem;
       align-items: center;
       gap: 0.5rem;
       padding: 0.35rem 0.25rem;

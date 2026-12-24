@@ -8,9 +8,10 @@
  *
  * Both kinds are stored the same way: one datapoint per resource holding a
  * `name` + base64 `data` blob, referenced as `dp:<name>`. Import / delete go
- * through the kind-agnostic {@link FleetStore} resource API.
+ * through the kind-agnostic {@link FleetStore} resource API; a resource's file may be replaced, its reference kept.
  *
- * Emits `wui:change` when the library changes, `wui:close` on dismiss.
+ * Emits `wui:change` when the library changes, `wui:replaced` (the reference) when a resource's file was replaced,
+ * `wui:close` on dismiss.
  */
 import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
 import { LitElement, css, html, type PropertyValues, type TemplateResult } from 'lit';
@@ -73,8 +74,13 @@ export class MfGraphicsCatalog extends LitElement {
   @state() private pendingFile = '';
   @state() private error = '';
   @state() private busy = false;
+  /** The resource whose file is being replaced, while its file is chosen and written. */
+  @state() private replacing: GlbResource | null = null;
+  /** The resource whose file was just replaced: said on its card. */
+  @state() private replaced = '';
 
   @query('.res-file') private fileInput?: HTMLInputElement;
+  @query('.res-replace') private replaceInput?: HTMLInputElement;
 
   private get kind(): GraphicKind {
     return this.tab;
@@ -140,6 +146,7 @@ export class MfGraphicsCatalog extends LitElement {
         </ix-button>
       </div>
       <input class="res-file" type="file" accept=${cfg.accept} hidden @change=${this.onFile} />
+      <input class="res-replace" type="file" accept=${cfg.accept} hidden @change=${this.onReplaceFile} />
     `;
   }
 
@@ -186,6 +193,7 @@ export class MfGraphicsCatalog extends LitElement {
             : html`<ix-icon name=${cfg.icon} size="32"></ix-icon>`}
         </div>
         <span class="res-name" title=${r.name}>${r.name}</span>
+        ${this.replaced === r.id ? html`<span class="muted">${localizeDir(MSG.graphicsCatalog.replaced)}</span>` : ''}
         ${this.canEdit
           ? html`<ix-input
                 class="res-lib"
@@ -194,6 +202,15 @@ export class MfGraphicsCatalog extends LitElement {
                 .value=${r.library ?? ''}
                 @valueChange=${(e: IxValueEvent) => void this.changeLibrary(r, String(e.detail))}
               ></ix-input>
+              <ix-icon-button
+                ghost
+                size="16"
+                icon="replace"
+                ?disabled=${this.busy}
+                title=${localize(MSG.graphicsCatalog.replaceFile)}
+                aria-label=${localize(MSG.graphicsCatalog.replaceFile)}
+                @click=${() => this.pickReplacement(r)}
+              ></ix-icon-button>
               <ix-icon-button
                 ghost
                 size="16"
@@ -284,6 +301,46 @@ export class MfGraphicsCatalog extends LitElement {
       this.lists = { ...this.lists, [kind]: [...this.lists[kind], resource] };
     }
     this.emitChange();
+  }
+
+  /** Choose the new file of a resource. */
+  private pickReplacement(r: GlbResource): void {
+    this.error = '';
+    this.replaced = '';
+    this.replacing = r;
+    if (this.replaceInput) this.replaceInput.value = '';
+    this.replaceInput?.click();
+  }
+
+  /** The new file chosen: written into the resource, its reference kept, and the views told. */
+  private onReplaceFile(e: Event): void {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    const r = this.replacing;
+    if (!file || !r) return;
+    if (file.size > MAX_BYTES) {
+      this.error = fileTooLargeMsg((file.size / BYTES_PER_MB).toFixed(1), MAX_BYTES / BYTES_PER_MB);
+      return;
+    }
+    const reader = new FileReader();
+    reader.addEventListener('load', () => void this.replaceResource(r, String(reader.result)));
+    reader.addEventListener('error', () => (this.error = localize(MSG.graphicsCatalog.fileUnreadable)));
+    reader.readAsDataURL(file);
+  }
+
+  private async replaceResource(r: GlbResource, dataUrl: string): Promise<void> {
+    if (!this.store || this.busy) return;
+    this.busy = true;
+    const kind = this.kind;
+    const done = await this.store.replaceResource(kind, r.ref, dataUrl);
+    this.busy = false;
+    this.replacing = null;
+    if (!done) {
+      this.error = localize(MSG.graphicsCatalog.replaceFailed);
+      return;
+    }
+    this.replaced = r.id;
+    if (kind === 'billboard') this.previews = { ...this.previews, [r.id]: dataUrl };
+    this.dispatchEvent(new CustomEvent<string>('wui:replaced', { detail: r.ref, bubbles: true, composed: true }));
   }
 
   private async removeResource(r: GlbResource): Promise<void> {

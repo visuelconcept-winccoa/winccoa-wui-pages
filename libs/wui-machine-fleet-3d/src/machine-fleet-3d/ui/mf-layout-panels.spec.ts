@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 VISUEL CONCEPT
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The Layout and Zones tabs: what they ask the atelier view for.
+// The Layout and Zones tabs, and the model box and the animations following a value of the Symbol tab: what they ask the atelier view for.
 import type { LitElement } from 'lit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,6 +15,8 @@ vi.mock('@wincc-oa/wui-i18n-shared/localize-multilang.js', () => {
 
 await import('./mf-layout-panel.js');
 await import('./mf-zones-panel.js');
+await import('./mf-model-box.js');
+await import('./mf-value-animations.js');
 
 const machine = (id: string, x: number, more: object = {}): MachineDef => ({ id, name: id, type: 'tour', x, z: 0, state: 'ok', ...more });
 
@@ -85,13 +87,79 @@ describe('mf-zones-panel', () => {
     ]);
   });
 
-  it('converts at once the markers that have machines, the others being left to the user', async () => {
-    const { root, asked } = await mount('mf-zones-panel', 'wui:zones', {
-      markers: [{ id: 'k1', label: 'C7', x: 0, z: 0 }, { id: 'k2', label: 'Vide', x: 0, z: 0 }],
-      machines: [machine('A', 2, { markerId: 'k1' })]
-    });
-    root.querySelector<HTMLElement>('.markers > ix-button')?.click();
-    root.querySelectorAll<HTMLElement>('.markers li:last-of-type ix-icon-button')[1].click();
-    expect(asked).toEqual([{ do: 'convert', markers: ['k1'] }, { do: 'drop-marker', id: 'k2' }]);
+  it('shows a size typed over another zone as typed, marked invalid, and lets the typing go on', async () => {
+    const { root, el, asked } = await mount('mf-zones-panel', 'wui:zones', { ...props, draft: { ...zones[0], w: 25 } });
+    const fields = [...root.querySelectorAll<HTMLElement & { value: number }>('ix-number-input')];
+    expect(fields.map((f) => [f.value, f.className])).toEqual([[0, 'ix-invalid'], [-5, 'ix-invalid'], [25, 'ix-invalid'], [10, 'ix-invalid']]);
+    expect(root.querySelector('.alert')).not.toBeNull();
+    typed(fields[2], 18);
+    expect(asked).toEqual([{ do: 'patch', id: 'z1', patch: { w: 18 } }]);
+    Object.assign(el, { draft: null });
+    await el.updateComplete;
+    expect(root.querySelector('.alert')).toBeNull();
+    expect(fields[2].value).toBe(10);
+  });
+});
+
+describe('mf-model-box', () => {
+  const box = { w: 4.8, d: 3.4, h: 2.4, x: -0.7 };
+
+  it('says where the box comes from and tells a size typed, for the model', async () => {
+    const { root, asked } = await mount('mf-model-box', 'wui:model-box', { info: { box, source: 'glb' } });
+    expect(root.querySelectorAll('.hint')[1]?.textContent).toBe('The model’s mf-footprint object');
+    const fields = root.querySelectorAll('ix-number-input');
+    expect([...fields].map((f) => (f as HTMLElement & { value: number }).value)).toEqual([4.8, 3.4, 2.4, -0.7, 0]);
+    expect(root.querySelector('ix-button')).toBeNull();
+    typed(fields[0], null);
+    typed(fields[0], 0);
+    typed(fields[0], 5);
+    typed(fields[4], 0.25);
+    expect(asked).toEqual([
+      { w: 5, d: 3.4, h: 2.4, x: -0.7 },
+      { w: 4.8, d: 3.4, h: 2.4, x: -0.7, z: 0.25 }
+    ]);
+  });
+
+  it('gives the model its own box back once the atelier set one', async () => {
+    const { root, asked } = await mount('mf-model-box', 'wui:model-box', { info: { box, source: 'atelier' } });
+    root.querySelector<HTMLElement>('ix-button')?.click();
+    expect(asked).toEqual([null]);
+  });
+});
+
+describe('mf-value-animations', () => {
+  const props = { clips: ['door', 'mf-run'], ranges: { door: { min: 0, max: 100 } }, dps: { door: 'Four1.Porte' }, values: { door: 50 } };
+
+  it('shows each animation following a value, and offers the others', async () => {
+    const { root } = await mount('mf-value-animations', 'wui:value-animation', props);
+    expect([...root.querySelectorAll('.clip b')].map((b) => b.textContent)).toEqual(['door']);
+    expect((root.querySelector('mf-dp-field') as HTMLElement & { value: string }).value).toBe('Four1.Porte');
+    expect([...root.querySelectorAll('ix-select-item')].map((i) => i.getAttribute('value'))).toEqual(['mf-run']);
+    // Where the value sets it: half way.
+    expect((root.querySelector('ix-slider') as HTMLElement & { value: number }).value).toBe(50);
+  });
+
+  it('tells a range typed, an animation added or given back to the states, a datapoint and a try', async () => {
+    const { root, el, asked } = await mount('mf-value-animations', 'wui:value-animation', props);
+    const tried: unknown[] = [];
+    const dps: unknown[] = [];
+    el.addEventListener('wui:try-value', (e) => tried.push((e as CustomEvent).detail));
+    el.addEventListener('wui:clip-dp', (e) => dps.push((e as CustomEvent).detail));
+    const [min, max] = root.querySelectorAll('ix-number-input');
+    typed(max, 100);
+    typed(max, 90);
+    typed(min, null);
+    typed(root.querySelector('ix-select'), 'mf-run');
+    root.querySelector<HTMLElement>('.head ix-icon-button')?.click();
+    root.querySelector('mf-dp-field')?.dispatchEvent(new CustomEvent('wui:change', { detail: { value: 'Four2.Porte' } }));
+    typed(root.querySelector('ix-slider'), 50);
+    typed(root.querySelector('ix-slider'), 80);
+    expect(asked).toEqual([
+      { clip: 'door', range: { min: 0, max: 90 } },
+      { clip: 'mf-run', range: { min: 0, max: 100 } },
+      { clip: 'door' }
+    ]);
+    expect(dps).toEqual([{ clip: 'door', dp: 'Four2.Porte' }]);
+    expect(tried).toEqual([{ clip: 'door', progress: 0.8 }]);
   });
 });

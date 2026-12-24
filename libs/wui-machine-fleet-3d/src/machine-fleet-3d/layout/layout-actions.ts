@@ -122,8 +122,6 @@ export function duplicated(machines: readonly MachineDef[], ids: Ids, floor: Flo
     const at = freeSpot(rect, taken, grid, building);
     taken.push({ ...rect, ...at });
     const copy: MachineDef = { ...structuredClone(m), id, name, ...floor.positionFor(m, at) };
-    delete copy.markerId;
-    delete copy.bubbleOffset;
     copies.push(copy);
   }
   return copies;

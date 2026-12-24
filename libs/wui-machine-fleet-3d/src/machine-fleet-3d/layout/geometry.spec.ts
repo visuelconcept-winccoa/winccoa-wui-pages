@@ -87,7 +87,7 @@ describe('the size of a symbol', () => {
   });
 
   it('a new symbol is standard, unless it brings its own', () => {
-    const made = newSymbol(def({ symbolScale: 3, markerId: 'k' }), 'N', 'New');
+    const made = newSymbol(def({ symbolScale: 3 }), 'N', 'New');
     expect(made).toEqual(def({ id: 'N', name: 'New', x: 0, z: 0, footprint: 'standard', toPlace: true }));
     expect(newSymbol(def({ footprint: [2, 2] }), 'N', 'New').footprint).toEqual([2, 2]);
   });

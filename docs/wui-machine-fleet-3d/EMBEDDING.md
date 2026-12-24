@@ -107,7 +107,7 @@ one: `idle`, `loading`, `forbidden`, `not-found`, `unavailable`, `ready`):
   at once), then live values over the dashboard's **existing** WebSocket (the shell's
   `OaRxJsApi`), with no `dpGet` first: the atelier's references in one `dpConnect`, then each
   machine's datapoints (state, stop cause, work order, operation, comm, tilt, kpiCalc datapoints
-  and the lines it shows in its bubble or popup, its context lines) in one `dpConnect` of its own
+  and the lines it shows in its popup, its context lines) in one `dpConnect` of its own
   (wui-fleet-core `GroupedFollow`, winccoa-wui-pages#109: a multi-datapoint `dpConnect` sends its
   whole list at each change of one of them, so a change sends about ten values). A datapoint that
   does not exist is found by the subscription and left out (`connectChecked`). The view stops its

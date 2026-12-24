@@ -53,6 +53,9 @@ import { overlayClicked, overlayDown } from '@visuelconcept-winccoa/wui-fleet-co
 import { MSG, localize, localizeDir } from '../i18n.js';
 import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang-string.js';
 
+/** Value of the normal-state select for "every producing state" (no state key starts with `@`). */
+const PRODUCING = '@producing';
+
 interface IxValueEvent {
   detail: string | number;
 }
@@ -138,7 +141,22 @@ export class MfStateMappingDialog extends LitElement {
         >
           ${this.stateOptions(mapping)}
         </ix-select>
+        <ix-select
+          label=${localize(MSG.stateMapping.normalState)}
+          .value=${mapping.normalState ?? PRODUCING}
+          ?disabled=${!this.canEdit}
+          @valueChange=${(e: IxValueEvent) => {
+            const key = String(e.detail);
+            // An emptied select, or the value it already shows (ix-select may announce it).
+            if (!key || key === (mapping.normalState ?? PRODUCING)) return;
+            this.patch({ normalState: key === PRODUCING ? undefined : key });
+          }}
+        >
+          <ix-select-item label=${localize(MSG.stateMapping.normalProducing)} value=${PRODUCING}></ix-select-item>
+          ${this.stateOptions(mapping)}
+        </ix-select>
       </div>
+      <div class="hint">${localizeDir(MSG.stateMapping.normalStateHint)}</div>
       <div class="subhead">${localizeDir(MSG.stateMapping.statesHeading)}</div>
       <label class="own">
         <input
@@ -259,6 +277,7 @@ export class MfStateMappingDialog extends LitElement {
     this.patch({
       states: undefined,
       fallback: fix(mapping.fallback),
+      normalState: mapping.normalState && known.has(mapping.normalState) ? mapping.normalState : undefined,
       rules: mapping.rules.map((r) => ({ ...r, state: fix(r.state) })),
       ...(mapping.causeStates ? { causeStates: { planned: fix(mapping.causeStates.planned), unplanned: fix(mapping.causeStates.unplanned) } } : {})
     });
@@ -281,6 +300,7 @@ export class MfStateMappingDialog extends LitElement {
     this.patch({
       states: states.map((s, i) => (i === index ? { ...s, key } : s)),
       fallback: mapping.fallback === old ? key : mapping.fallback,
+      normalState: mapping.normalState === old ? key : mapping.normalState,
       rules: mapping.rules.map((r) => (r.state === old ? { ...r, state: key } : r)),
       ...(cs ? { causeStates: { planned: cs.planned === old ? key : cs.planned, unplanned: cs.unplanned === old ? key : cs.unplanned } } : {})
     });
@@ -303,6 +323,8 @@ export class MfStateMappingDialog extends LitElement {
     this.patch({
       states,
       fallback: mapping.fallback === removed ? first : mapping.fallback,
+      // The normal state removed: producing is normal again.
+      normalState: mapping.normalState === removed ? undefined : mapping.normalState,
       rules: mapping.rules.map((r) => (r.state === removed ? { ...r, state: first } : r)),
       ...(cs ? { causeStates: { planned: cs.planned === removed ? first : cs.planned, unplanned: cs.unplanned === removed ? first : cs.unplanned } } : {})
     });

@@ -86,11 +86,9 @@ export function modelOrigin(def: MachineDef, native: NativeSize): { x: number; z
   return { x: def.x - off.x, z: def.z - off.z };
 }
 
-/** A symbol added to the atelier: to be placed, of the standard size unless it brings its own, bound to no marker. */
+/** A symbol added to the atelier: to be placed, of the standard size unless it brings its own. */
 export function newSymbol(source: MachineDef, id: string, name: string): MachineDef {
   const def: ScaledMachineDef = { ...source, id, name, x: 0, z: 0, footprint: source.footprint ?? 'standard', toPlace: true };
   delete def.symbolScale;
-  delete def.markerId;
-  delete def.bubbleOffset;
   return def;
 }

@@ -7,9 +7,10 @@
  * edited here and shown at once in the scene; the dense editors stay large dialogs, opened from here.
  *
  * Keeps nothing but the sections folded: the atelier view owns the data and the panel's place (`prefs`). Events (none
- * bubbles): `wui:panel` ({ prefs, done }: `done` false while the edge is dragged), `wui:rename` (name), `wui:building` and
+ * bubble up): `wui:panel` ({ prefs, done }: `done` false while the edge is dragged), `wui:rename` (name), `wui:building` and
  * `wui:symbol-patch` (the changed properties), `wui:animation` and `wui:try` (mf-state-animations.ts), `wui:symbol-dialog` (tab of the dialog), `wui:command` ({@link EditCommand}),
- * `wui:layout` (mf-layout-panel.ts) and `wui:zones` (mf-zones-panel.ts).
+ * `wui:layout` (mf-layout-panel.ts), `wui:zones` (mf-zones-panel.ts), `wui:model-box` (mf-model-box.ts), `wui:value-animation`,
+ * `wui:clip-dp` and `wui:try-value` (mf-value-animations.ts), `wui:floor-marks` (the Display tab).
  */
 import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
 import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang-string.js';
@@ -22,11 +23,14 @@ import {
   type EditPanelPrefs,
   type EditPanelTab
 } from '@visuelconcept-winccoa/wui-fleet-core/user-views.js';
-import { DEFAULT_BUILDING, type BuildingConfig, type GlbResource, type MachineDef, type PlacementMarker, type StateAnimation, type StateDef, type StateMapping, type Zone } from '../types.js';
+import { DEFAULT_BUILDING, DEFAULT_FLOOR_MARKS, type BuildingConfig, type FloorMarks, type GlbResource, type MachineDef, type StateAnimation, type StateDef, type StateMapping, type ValueAnimation, type Zone } from '../types.js';
 import { MSG, localize, localizeDir } from '../i18n.js';
 import './mf-building-form.js';
 import './mf-layout-panel.js';
+import './mf-model-box.js';
+import type { ModelBoxInfo } from './mf-model-box.js';
 import './mf-state-animations.js';
+import './mf-value-animations.js';
 import './mf-symbol-form.js';
 import './mf-zones-panel.js';
 
@@ -37,6 +41,12 @@ export interface ModelAnimationsInfo {
   chosen: Record<string, StateAnimation>;
   /** The state whose animation is being tried out. */
   trying: string | null;
+  /** The animations that follow a value (every symbol of the model), and this symbol's datapoints and values. */
+  ranges: Record<string, ValueAnimation>;
+  clipDps: Record<string, string>;
+  clipValues: Record<string, number>;
+  /** The one set by hand on this symbol, and where (0..1). */
+  tryingValue: { clip: string; progress: number } | null;
 }
 
 /** What a button of the panel asks for. */
@@ -44,11 +54,16 @@ export type EditCommand =
   | 'opening'
   | 'mappings'
   | 'catalog'
-  | 'bubbles'
   | 'import'
   | 'export'
   | 'delete-atelier'
   | 'delete-symbol';
+
+const FLOOR_MARKS: Record<FloorMarks, MultiLangString> = {
+  abnormal: MSG.edit.floorMarksAbnormal,
+  faults: MSG.edit.floorMarksFaults,
+  off: MSG.edit.floorMarksOff
+};
 
 const TABS: Record<EditPanelTab, MultiLangString> = {
   symbol: MSG.edit.tabSymbol,
@@ -79,15 +94,18 @@ export class MfEditPanel extends LitElement {
   @property({ attribute: false }) mappings: StateMapping[] = [];
   @property({ attribute: false }) glbResources: GlbResource[] = [];
   @property({ attribute: false }) billboardResources: GlbResource[] = [];
-  @property({ type: Boolean }) bubblesOnHover = false;
+  /** Which machines the atelier marks on the floor (`DisplayConfig.floorMarks`). */
+  @property({ attribute: false }) floorMarks: FloorMarks = DEFAULT_FLOOR_MARKS;
 
   @property({ attribute: false }) zones: readonly Zone[] = [];
   /** The zone selected in the scene or in the list. */
   @property({ attribute: false }) zoneId: string | null = null;
-  /** Placement markers of an atelier laid out before the zones. */
-  @property({ attribute: false }) markers: readonly PlacementMarker[] = [];
+  /** The selected zone as typed over another one, not saved; null: none. */
+  @property({ attribute: false }) zoneDraft: Zone | null = null;
   /** The standard size of the selected symbol, and the size it takes now (m). */
   @property({ attribute: false }) standardSize: [number, number] | null = null;
+  /** The box of the selected symbol's GLB model; null: none, or not shown yet. */
+  @property({ attribute: false }) modelBox: ModelBoxInfo | null = null;
   @property({ attribute: false }) size: [number, number] | null = null;
   @property({ attribute: false }) gridStep = 1;
   @property({ attribute: false }) snap = true;
@@ -175,8 +193,8 @@ export class MfEditPanel extends LitElement {
         return html`<mf-zones-panel
           .zones=${this.zones}
           .machines=${this.machines}
-          .markers=${this.markers}
           .selected=${this.zoneId}
+          .draft=${this.zoneDraft}
           @wui:zones=${(e: CustomEvent<unknown>) => this.emit('zones', e.detail)}
         ></mf-zones-panel>`;
       case 'atelier':
@@ -216,6 +234,20 @@ export class MfEditPanel extends LitElement {
           ${this.dialogButton(MSG.edit.editState, DIALOG_TAB.state)}`
       )}
       ${this.animations ? this.section('animations', MSG.edit.animations, this.renderAnimations(this.animations)) : nothing}
+      ${this.animations && this.animations.clips.length > 0
+        ? this.section('value-animations', MSG.valueAnim.title, this.renderValueAnimations(this.animations), false)
+        : nothing}
+      ${this.modelBox
+        ? this.section(
+            'model-box',
+            MSG.modelBox.title,
+            html`<mf-model-box
+              .info=${this.modelBox}
+              @wui:model-box=${(e: CustomEvent<unknown>) => this.emit('model-box', e.detail)}
+            ></mf-model-box>`,
+            false
+          )
+        : nothing}
       ${this.section(
         'params',
         MSG.edit.paramsKpi,
@@ -235,13 +267,26 @@ export class MfEditPanel extends LitElement {
     if (info.clips.length === 0) return html`<p class="hint">${localizeDir(MSG.edit.animNone)}</p>`;
     return html`<p class="hint">${localizeDir(MSG.edit.animHint)}</p>
       <mf-state-animations
-        .clips=${info.clips}
+        .clips=${info.clips.filter((c) => !(c in info.ranges))}
         .states=${info.states}
         .chosen=${info.chosen}
         .trying=${info.trying}
         @wui:animation=${(e: CustomEvent<unknown>) => this.emit('animation', e.detail)}
         @wui:try=${(e: CustomEvent<string | null>) => this.emit('try', e.detail)}
       ></mf-state-animations>`;
+  }
+
+  private renderValueAnimations(info: ModelAnimationsInfo): TemplateResult {
+    return html`<mf-value-animations
+      .clips=${info.clips}
+      .ranges=${info.ranges}
+      .dps=${info.clipDps}
+      .values=${info.clipValues}
+      .trying=${info.tryingValue}
+      @wui:value-animation=${(e: CustomEvent<unknown>) => this.emit('value-animation', e.detail)}
+      @wui:clip-dp=${(e: CustomEvent<unknown>) => this.emit('clip-dp', e.detail)}
+      @wui:try-value=${(e: CustomEvent<unknown>) => this.emit('try-value', e.detail)}
+    ></mf-value-animations>`;
   }
 
   private renderAtelier(): TemplateResult {
@@ -278,15 +323,22 @@ export class MfEditPanel extends LitElement {
   private renderDisplay(): TemplateResult {
     return html`
       ${this.section(
-        'bubbles',
-        MSG.edit.bubbles,
-        html`<ix-checkbox
-            label=${localize(MSG.edit.bubblesOnHover)}
-            .checked=${this.bubblesOnHover}
-            @checkedChange=${(e: CustomEvent<boolean>) => {
-              if (e.detail !== this.bubblesOnHover) this.emit('command', 'bubbles');
+        'floor-marks',
+        MSG.edit.floorMarks,
+        html`<ix-select
+            label=${localize(MSG.edit.floorMarksShown)}
+            .value=${this.floorMarks}
+            @valueChange=${(e: CustomEvent<string | string[]>) => {
+              const mode = String(e.detail) as FloorMarks;
+              // An emptied select, or the value it already shows (ix-select may announce it).
+              if (FLOOR_MARKS[mode] && mode !== this.floorMarks) this.emit('floor-marks', mode);
             }}
-          ></ix-checkbox>
+          >
+            ${(Object.keys(FLOOR_MARKS) as FloorMarks[]).map(
+              (mode) => html`<ix-select-item label=${localize(FLOOR_MARKS[mode])} value=${mode}></ix-select-item>`
+            )}
+          </ix-select>
+          <p class="hint">${localizeDir(MSG.edit.floorMarksHint)}</p>
           <p class="hint">${localizeDir(MSG.edit.togglesHint)}</p>`
       )}
       ${this.section(

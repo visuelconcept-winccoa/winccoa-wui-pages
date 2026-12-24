@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { Kpi, MachineDef } from '@visuelconcept-winccoa/wui-fleet-core/types.js';
 import { REFS_GROUP, followedLines, livePlan, machineGroup } from './live-plan.js';
 
-const hidden = (key: string, dp: string): Kpi => ({ key, label: key, dp, showInBubble: false, showInCard: false });
+const hidden = (key: string, dp: string): Kpi => ({ key, label: key, dp, showInCard: false });
 
 function welder(extra: Partial<MachineDef> = {}): MachineDef {
   return {
@@ -22,10 +22,10 @@ function welder(extra: Partial<MachineDef> = {}): MachineDef {
     commDp: 'W1.Comm',
     kpiCalcs: [{ id: 'trs', type: 'TRS', window: '24h' }],
     kpis: [
-      { key: 'ctx.article', label: 'Article', dp: 'W1.Article', filterable: true, showInBubble: true },
+      { key: 'ctx.article', label: 'Article', dp: 'W1.Article', filterable: true },
       { key: 'ctx.contrat', label: 'Contrat', dp: 'W1.Article', filterable: true, segment: { separator: '-', index: 1 } },
       { key: 'ctx.old', label: 'Contrat (table)', dp: 'W1.Article', filterable: true, lookup: { dp: 'stma/articles.', key: 'id', field: 'spec2' } },
-      { key: 'TEMP', label: 'Température', dp: 'W1.Temp', showInBubble: true },
+      { key: 'TEMP', label: 'Température', dp: 'W1.Temp' },
       hidden('INTENSITE', 'W1.I'),
       hidden('TENSION', 'W1.U'),
       { key: 'id.machine', label: 'Machine', value: 'W1' }
@@ -35,12 +35,12 @@ function welder(extra: Partial<MachineDef> = {}): MachineDef {
 }
 
 describe('followedLines', () => {
-  it('keeps the lines shown in the bubble or the popup, and the context ones', () => {
+  it('keeps the lines shown in the popup, and the context ones', () => {
     expect([...followedLines(welder())].sort()).toEqual(['TEMP', 'ctx.article', 'ctx.contrat', 'ctx.old', 'id.machine']);
   });
 
   it('follows the "Affichage" tab over the flags of the lines', () => {
-    const m = welder({ display: [{ ref: 'param:INTENSITE', inPopup: true }, { ref: 'param:TEMP', inBubble: false, inPopup: false }] });
+    const m = welder({ display: [{ ref: 'param:INTENSITE', inPopup: true }, { ref: 'param:TEMP', inPopup: false }] });
     const lines = followedLines(m);
     expect(lines.has('INTENSITE')).toBe(true);
     expect(lines.has('TEMP')).toBe(false);
@@ -109,5 +109,16 @@ describe('livePlan', () => {
     expect(plan.groups.has(machineGroup('A'))).toBe(true);
     expect(plan.groups.has(machineGroup('B'))).toBe(false);
     expect([...plan.waiting]).toEqual(['B']);
+  });
+});
+
+describe('livePlan, animations following a value', () => {
+  it('follows the datapoint of each animation of the model that follows a value, through a reference too', () => {
+    const m = welder({ refDps: { wc: 'W1.Base' }, clipDps: { door: 'W1.Door', lift: '{wc}.Lift', old: 'W1.Old' } });
+    const plan = livePlan([m], new Map([['W1.Base', 'W1_WC']]), (_m, clip) => clip !== 'old');
+    expect(plan.targets.get('W1.Door')).toEqual([{ machineId: 'W1', kind: 'clip', clip: 'door' }]);
+    expect(plan.targets.get('W1_WC.Lift')).toEqual([{ machineId: 'W1', kind: 'clip', clip: 'lift' }]);
+    // An animation no longer following a value: its datapoint is not followed.
+    expect(plan.targets.has('W1.Old')).toBe(false);
   });
 });
