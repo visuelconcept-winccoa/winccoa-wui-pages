@@ -3,6 +3,29 @@
 
 # Changelog — @visuelconcept-winccoa/wui-machine-fleet-3d
 
+## 0.12.0 — unreleased
+
+The atelier is laid out on a grid, its symbols have standard sizes, and zones replace the placement markers. An atelier saved
+before opens as it was: nothing moves or changes size until it is asked for.
+
+- **Layout tool** (edit mode): the plan from above with a grid on the floor (0.5, 1, 2 or 5 m, saved in the atelier). A symbol is
+  dragged and its **edges** snap to the grid and to the lines of columns; Alt places it freely. Two symbols that overlap turn
+  red — a warning, never a refusal.
+- **« To place » tray**: new symbols wait there and are dragged onto the floor, or put in the nearest free space.
+- **Several symbols at once**: Ctrl or Shift + click, Shift + drag over an area; align, spread, turn a quarter, duplicate, delete.
+  Keys: arrows (one step, Alt 0.1 m), R, Ctrl+D, Delete, Escape.
+- **Undo and redo** (Ctrl+Z, Ctrl+Y): the changes of the edit session.
+- **Standard sizes** (`MachineDef.footprint`): a new symbol takes the size of its model rounded to whole metres, the model fitted
+  without being stretched; or a size of one's own. It replaces the free scale factor, still read for the symbols that have one.
+  « Standard sizes » and « Align to the grid » tidy an existing atelier on demand.
+- **Zones** (`Atelier.zones`): named, coloured rectangles drawn on the floor. A machine belongs to the zone it stands in; moving a zone
+  takes its machines along, resizing it does not. The position of a machine is told from the corner of its zone.
+- **Zones while viewing**: each shows its name and how many machines are in fault, stopped, producing or offline; a click frames it; the
+  zone is a filter; a display toggle hides them all.
+- **Placement markers are gone**: those of an existing atelier are still shown in edit mode and listed in the Zones tab, to be made
+  zones around their machines — which do not move — or removed.
+- Requires wui-fleet-core `^0.3.9`.
+
 ## 0.11.4 — unreleased
 
 The atelier has an edit mode, the 3D view looks better at no cost per frame, and an atelier JSON import is saved.

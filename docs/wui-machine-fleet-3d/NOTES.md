@@ -162,12 +162,12 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   Reflections stay the RoomEnvironment of `scene.environment`; the hemisphere light is unchanged.
 - **Edit mode and its panel** (0.11.4): outside it the atelier view only has the viewer's tools (display toggles, saved
   views, list) and the « Edit » button (role `edit`; disabled while someone else holds the lock). `startEditing` takes the edit
-  lock and lays over the scene the tools (select and move, placement markers, add a symbol) and `mf-edit-panel`;
+  lock and lays over the scene the tools (select and move, layout, zones, add a symbol, undo, redo) and `mf-edit-panel`;
   `stopEditing` makes the save still waiting, then gives the lock back. A frame around the
   scene and a badge say so. The scene keeps its size and nothing of its overlay moves: the panel keeps clear of the saved
   views and of the navigation pad. The detail card is not shown meanwhile. Dialogs are
   writable in edit mode only.
-  - `mf-edit-panel` holds no data: it is given the atelier and tells the changed properties. Tabs: symbol, atelier (name, building,
+  - `mf-edit-panel` holds no data: it is given the atelier and tells the changed properties. Tabs: symbol, layout, zones, atelier (name, building,
     sky, opening view), display, library, file (import, export, delete). The dense editors stay dialogs, opened from it.
   - Changes are live: `showInScene` rebuilds at most every 80 ms, a symbol alone (`SceneController.replaceMachine`), the save
     waits 500 ms. There is no Cancel.
@@ -212,13 +212,26 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   dot, kept at any zoom) and resized by its corner, ↺ back to automatic (#59).
   `DisplayConfig.bubblesOnHover` (edit panel, Display tab — the atelier's, for everyone): a bubble shows
   only while the pointer is over the machine's on-screen box + 16 px, or its dot / bubble (#56).
-- **Placement markers** (`Atelier.markers`, `MachineDef.markerId`, SDS 2.2 SL-IMP-02) are
-  **location pins** (`scene/marker-pins.ts`): HTML overlay elements projected from their floor
-  point, the same size on screen at any zoom — no 3D post. They show in **edit mode only**, with the
-  markers tool (role `edit`), which places one: a ghost pin follows the pointer, a click on the
-  floor drops it ("Repère N"); a pin is dragged, and a click on it opens its editor
-  (name, delete). A machine is bound to a marker in the machine dialog (marker + offset X / Z) and
-  follows it (#58, #63).
+- **Layout tool** (`layout/`, `scene/layout-tool.ts`, `scene/layout-overlay.ts`, 0.12.0): the tools of the floor work on the plan, the
+  whole floor framed; leaving them gives the 3D view back. Meanwhile the roof is hidden and a bubble shows only under the pointer.
+  - `layout/` is pure and tested without a scene: `geometry.ts` (grid, snapping, overlaps, free places), `footprint.ts` (sizes),
+    `arrange.ts`, `zone-edit.ts`, `layout-actions.ts` (what each tool changes), `edit-history.ts`.
+  - The grid starts at the building's corner; the lines of columns are extra guides when they fall off its step. What snaps is the
+    symbol's nearest **edge**, not its middle: two symbols of different widths line up side by side.
+  - A move, a turn or a size only re-poses the model (`SceneController.syncPlacements`); nothing is rebuilt.
+- **Size of a symbol** (`MachineDef.footprint`, 0.12.0): `'standard'` (the model's size rounded to whole metres, 1 m at least) or
+  `[width, depth]`. The model is scaled as a whole to fit in it and centred on `x`, `z`. Absent: the model as it is, times
+  `symbolScale`, its origin on `x`, `z` — how ateliers saved before were drawn, and still are.
+- **Undo** (`layout/edit-history.ts`): one text of the atelier per step, 100 at most, for the time of the edit session. Live values, the
+  revision and the landing page are not in it. An undone step is saved like any change.
+- **Zones** (`Atelier.zones`, wui-fleet-core `zones.ts`, 0.12.0; SDS 2.2 SL-IMP-02): rectangles along the axes that never
+  overlap. A machine keeps no link to its zone: `zoneOf` finds the one its centre stands in, so there is nothing to keep in step.
+  They only organise the view — the site's organisation (rights, workcenters) is elsewhere. In the filters the zone is the
+  dimension `@zone` (`ZONE_DIMENSION`).
+- **Placement markers** (`Atelier.markers`, `MachineDef.markerId`, before 0.12.0) are not placed any more: zones replace them. Those an
+  atelier still has show as pins in edit mode (`scene/marker-pins.ts`) and are listed in the Zones tab. Converted, a marker
+  becomes a zone of the same name around the machines bound to it, one grid step wider when there is room; the machines stay
+  where they are. It is refused when that zone would overlap another.
 - **Viewpoints and default page** (#60): *public* viewpoints and default viewpoint stay in the
   atelier (`viewpoints`, `defaultViewpointId`), written by the role `edit`; every user also has
   *their own* (`wui-fleet-core` `user-views.ts`, user setting `fleet-views` → `WUI_MF_VIEWS`),

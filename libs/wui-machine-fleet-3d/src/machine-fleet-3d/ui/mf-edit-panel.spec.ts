@@ -45,8 +45,8 @@ describe('mf-edit-panel', () => {
   it('a tab opens itself; the open one closes the panel', async () => {
     const { el, told } = await mount({});
     const tabs = [...(el.shadowRoot?.querySelectorAll<HTMLElement>('[role=tab]') ?? [])];
-    expect(tabs).toHaveLength(5);
-    tabs[4].click();
+    expect(tabs).toHaveLength(7);
+    tabs[6].click();
     tabs[0].click();
     expect(told).toEqual([
       ['panel', { prefs: { ...prefs, tab: 'file' }, done: true }],
@@ -71,14 +71,33 @@ describe('mf-edit-panel', () => {
     expect(told).toEqual([['symbol-patch', { name: 'Tour 9' }]]);
   });
 
-  it('an emptied scale leaves the symbol as it is', async () => {
-    const { el, told } = await mount({ machine });
-    const scale = await field(el, 'mf-symbol-form[fields=look]', 'ix-number-input');
-    typed(scale, Number.NaN);
-    typed(scale, 1);
+  it('an emptied size leaves the symbol as it is', async () => {
+    const { el, told } = await mount({ machine: { ...machine, footprint: [4, 3] } });
+    const width = await field(el, 'mf-symbol-form[fields=place]', '.grid2 ~ .grid2 ix-number-input');
+    typed(width, null);
+    typed(width, 4);
+    typed(width, 0);
     expect(told).toEqual([]);
-    typed(scale, 2);
-    expect(told).toEqual([['symbol-patch', { symbolScale: 2 }]]);
+    typed(width, 6);
+    expect(told).toEqual([['symbol-patch', { footprint: [6, 3] }]]);
+  });
+
+  it('gives the size of its choice to a symbol laid out before the grid', async () => {
+    const { el, told } = await mount({ machine, standardSize: [13, 3], size: [13.02, 2.6] });
+    const size = await field(el, 'mf-symbol-form[fields=place]', 'ix-select');
+    expect((size as HTMLElement & { value: string }).value).toBe('model');
+    typed(size, 'own');
+    typed(size, 'standard');
+    expect(told).toEqual([['symbol-patch', { footprint: [13.02, 2.6] }], ['symbol-patch', { footprint: 'standard' }]]);
+  });
+
+  it('tells the position from the corner of the zone the symbol stands in', async () => {
+    const zones = [{ id: 'z', name: 'Usinage', color: '#3b82f6', x: -10, z: -6, w: 20, d: 12 }];
+    const { el, told } = await mount({ machine, zones });
+    const x = await field(el, 'mf-symbol-form[fields=place]', 'ix-number-input');
+    expect((x as HTMLElement & { value: number }).value).toBe(10);
+    typed(x, 12.5);
+    expect(told).toEqual([['symbol-patch', { x: 2.5 }]]);
   });
 
   it('keeps the width within its bounds', async () => {

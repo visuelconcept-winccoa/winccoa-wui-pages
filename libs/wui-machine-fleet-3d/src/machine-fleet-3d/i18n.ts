@@ -37,23 +37,120 @@ export const MSG = {
       'Ihre Gruppen besitzen die Rolle „Ansehen" dieser Seite nicht.'
     )
   },
-  markers: {
-    title: ml('Placement markers', "Repères d'implantation", 'Platzierungsmarken'),
-    hint: ml(
-      'Placement markers of this view (axis, workstation, landmark…), shown with the markers button; shown, a click on the floor places one and a marker is dragged to move it; a machine placed from one follows it',
-      "Repères d'implantation (axe, poste, borne…) · affichage : bouton repères · pose : clic sur le sol, repères affichés · déplacement : glisser le repère affiché · machine liée à un repère : le suit",
-      'Platzierungsmarken dieser Ansicht (Achse, Arbeitsplatz, Orientierungspunkt…), mit der Marken-Schaltfläche angezeigt; angezeigt setzt ein Klick auf den Boden eine Marke, eine Marke wird zum Verschieben gezogen; eine davon platzierte Maschine folgt ihr'
+  layout: {
+    tab: ml('Layout', 'Implantation', 'Aufstellung'),
+    grid: ml('Grid', 'Grille', 'Raster'),
+    step: ml('Grid step', 'Pas de la grille', 'Rasterweite'),
+    snap: ml('Snap to the grid', 'Aimanter à la grille', 'Am Raster einrasten'),
+    snapHint: ml(
+      'The edges of a symbol are set on the grid and on the lines of columns. Hold Alt to place it freely.',
+      'Les bords du symbole se calent sur la grille et sur les files de poteaux. Maintenez Alt pour le poser librement.',
+      'Die Kanten eines Symbols rasten am Raster und an den Stützenreihen ein. Alt halten, um frei zu platzieren.'
     ),
-    label: ml('Marker', 'Repère', 'Marke'),
-    add: ml('Add a marker', 'Ajouter un repère', 'Marke hinzufügen'),
-    none: ml('No marker yet.', 'Aucun repère.', 'Noch keine Marke.'),
-    remove: ml('Delete this marker', 'Supprimer ce repère', 'Diese Marke löschen'),
-    newLabel: ml('Marker', 'Repère', 'Marke'),
-    close: ml('Close', 'Fermer', 'Schließen'),
-    placeFrom: ml('Placed from marker', 'Placée à partir du repère', 'Platziert von Marke'),
-    noMarker: ml('— free position —', '— position libre —', '— freie Position —'),
-    offsetX: ml('Offset X (m)', 'Décalage X (m)', 'Versatz X (m)'),
-    offsetZ: ml('Offset Z (m)', 'Décalage Z (m)', 'Versatz Z (m)')
+    tray: ml('To place', 'À placer', 'Zu platzieren'),
+    trayHint: ml(
+      'Drag a symbol onto the floor, or press Enter to put it in the nearest free space.',
+      "Glissez un symbole sur le sol, ou appuyez sur Entrée pour le poser à l'emplacement libre le plus proche.",
+      'Ziehen Sie ein Symbol auf den Boden oder drücken Sie Enter, um es auf den nächsten freien Platz zu setzen.'
+    ),
+    trayEmpty: ml('Every symbol is placed.', 'Tous les symboles sont placés.', 'Alle Symbole sind platziert.'),
+    placeAll: ml('Place them all', 'Tout placer', 'Alle platzieren'),
+    selection: ml('Selection', 'Sélection', 'Auswahl'),
+    selectionHint: ml(
+      'Click a symbol; Ctrl or Shift adds others, Shift and drag on the floor takes an area.',
+      'Cliquez sur un symbole ; Ctrl ou Maj en ajoute d’autres, Maj et glisser sur le sol en prend plusieurs.',
+      'Klicken Sie auf ein Symbol; Strg oder Umschalt fügt weitere hinzu, Umschalt und Ziehen auf dem Boden erfasst einen Bereich.'
+    ),
+    alignLeft: ml('Align left edges', 'Aligner à gauche', 'Links ausrichten'),
+    alignCenterX: ml('Align centres vertically', 'Aligner les centres verticalement', 'Mitten vertikal ausrichten'),
+    alignRight: ml('Align right edges', 'Aligner à droite', 'Rechts ausrichten'),
+    alignTop: ml('Align top edges', 'Aligner en haut', 'Oben ausrichten'),
+    alignCenterZ: ml('Align centres horizontally', 'Aligner les centres horizontalement', 'Mitten horizontal ausrichten'),
+    alignBottom: ml('Align bottom edges', 'Aligner en bas', 'Unten ausrichten'),
+    spreadX: ml('Space evenly, left to right', 'Répartir de gauche à droite', 'Waagerecht gleichmäßig verteilen'),
+    spreadZ: ml('Space evenly, top to bottom', 'Répartir de haut en bas', 'Senkrecht gleichmäßig verteilen'),
+    rotate: ml('Rotate by 90° (R)', 'Pivoter de 90° (R)', 'Um 90° drehen (R)'),
+    duplicate: ml('Duplicate (Ctrl+D)', 'Dupliquer (Ctrl+D)', 'Duplizieren (Strg+D)'),
+    remove: ml('Delete (Del)', 'Supprimer (Suppr)', 'Löschen (Entf)'),
+    tidy: ml('Existing layout', 'Implantation existante', 'Bestehende Aufstellung'),
+    tidyHint: ml(
+      'Applies to the symbols selected, or to all of them when none is.',
+      "S'applique aux symboles sélectionnés, ou à tous si aucun ne l'est.",
+      'Gilt für die ausgewählten Symbole oder für alle, wenn keines ausgewählt ist.'
+    ),
+    alignToGrid: ml('Align to the grid', 'Aligner sur la grille', 'Am Raster ausrichten'),
+    standardSizes: ml('Give the standard size', 'Mettre à la taille standard', 'Standardgröße geben'),
+    size: ml('Size on the floor', "Emprise au sol", 'Grundfläche'),
+    sizeStandard: ml('Standard', 'Standard', 'Standard'),
+    sizeOwn: ml('Own size', 'Taille libre', 'Eigene Größe'),
+    sizeModel: ml("As before the grid", "Comme avant la grille", 'Wie vor dem Raster'),
+    width: ml('Width (m)', 'Largeur (m)', 'Breite (m)'),
+    depth: ml('Depth (m)', 'Profondeur (m)', 'Tiefe (m)'),
+    position: ml('Position', 'Position', 'Position'),
+    posX: ml('X (m)', 'X (m)', 'X (m)'),
+    posZ: ml('Z (m)', 'Z (m)', 'Z (m)'),
+    fromBuilding: ml(
+      'From the centre of the building.',
+      'Depuis le centre du bâtiment.',
+      'Vom Mittelpunkt des Gebäudes aus.'
+    ),
+    toolHint: ml(
+      'Drag the symbols onto the grid. Red: two symbols overlap',
+      'Glissez les symboles sur la grille. Rouge : deux symboles se chevauchent',
+      'Ziehen Sie die Symbole auf das Raster. Rot: zwei Symbole überlappen sich'
+    ),
+    undo: ml('Undo (Ctrl+Z)', 'Annuler (Ctrl+Z)', 'Rückgängig (Strg+Z)'),
+    redo: ml('Redo (Ctrl+Y)', 'Rétablir (Ctrl+Y)', 'Wiederholen (Strg+Y)')
+  },
+  zones: {
+    tab: ml('Zones', 'Zones', 'Zonen'),
+    filter: ml('Zone', 'Zone', 'Zone'),
+    toolHint: ml(
+      'Draw a zone on the floor, drag it to move it with its machines, drag an edge to resize it',
+      'Tracez une zone sur le sol, glissez-la pour la déplacer avec ses machines, tirez un bord pour la redimensionner',
+      'Zeichnen Sie eine Zone auf den Boden, ziehen Sie sie, um sie mit ihren Maschinen zu verschieben, ziehen Sie eine Kante, um die Größe zu ändern'
+    ),
+    none: ml(
+      'No zone yet: draw one on the floor.',
+      'Aucune zone : tracez-en une sur le sol.',
+      'Noch keine Zone: Zeichnen Sie eine auf den Boden.'
+    ),
+    visualOnly: ml(
+      "The zones only organise the view: the site's organisation does not change.",
+      "Les zones organisent seulement la vue : l'organisation du site ne change pas.",
+      'Die Zonen gliedern nur die Ansicht: Die Organisation des Standorts ändert sich nicht.'
+    ),
+    newName: ml('Zone', 'Zone', 'Zone'),
+    name: ml('Name', 'Nom', 'Name'),
+    nameTaken: ml('Another zone has this name.', 'Une autre zone porte ce nom.', 'Eine andere Zone hat diesen Namen.'),
+    color: ml('Colour', 'Couleur', 'Farbe'),
+    corner: ml('Corner', 'Coin', 'Ecke'),
+    remove: ml('Delete the zone', 'Supprimer la zone', 'Zone löschen'),
+    removeHint: ml(
+      'Its machines stay where they are.',
+      'Ses machines restent en place.',
+      'Ihre Maschinen bleiben an ihrem Platz.'
+    ),
+    refused: ml(
+      'Two zones cannot overlap: the zone was left as it was.',
+      "Deux zones ne peuvent pas se chevaucher : la zone est restée comme elle était.",
+      'Zwei Zonen dürfen sich nicht überlappen: Die Zone blieb unverändert.'
+    ),
+    toggle: ml('Zones', 'Zones', 'Zonen'),
+    markers: ml('Markers to convert', 'Repères à convertir', 'Umzuwandelnde Marken'),
+    markersHint: ml(
+      'Zones replace the placement markers. A converted marker becomes a zone around the machines placed from it; no machine moves.',
+      "Les zones remplacent les repères d'implantation. Un repère converti devient une zone autour des machines placées à partir de lui ; aucune machine ne bouge.",
+      'Zonen ersetzen die Platzierungsmarken. Eine umgewandelte Marke wird zu einer Zone um die von ihr aus platzierten Maschinen; keine Maschine bewegt sich.'
+    ),
+    convert: ml('Make it a zone', 'Convertir en zone', 'In Zone umwandeln'),
+    convertAll: ml('Convert those with machines', 'Convertir ceux qui ont des machines', 'Die mit Maschinen umwandeln'),
+    dropMarker: ml('Remove the marker', 'Retirer le repère', 'Marke entfernen'),
+    markerRefused: ml(
+      'Its zone would overlap another one. Move or resize that zone first, or remove the marker.',
+      "Sa zone en chevaucherait une autre. Déplacez ou redimensionnez d'abord cette zone, ou retirez le repère.",
+      'Ihre Zone würde eine andere überlappen. Verschieben oder verkleinern Sie diese zuerst oder entfernen Sie die Marke.'
+    )
   },
   wizard: {
     title: ml('Add a symbol', 'Ajouter un symbole', 'Symbol hinzufügen'),
@@ -492,8 +589,6 @@ export const MSG = {
     fieldHeight: ml('Height', 'Hauteur', 'Höhe'),
     appearance: ml('Appearance', 'Apparence', 'Erscheinungsbild'),
     rotationLabel: ml('Rotation (vertical axis)', 'Rotation (axe vertical)', 'Drehung (vertikale Achse)'),
-    scaleLabel: ml('Scale (×)', 'Échelle (×)', 'Maßstab (×)'),
-    scaleHint: ml('1 = actual size · 0.1 to 10', '1 = taille d’origine · de 0,1 à 10', '1 = Originalgröße · 0,1 bis 10'),
     colour: ml('Colour', 'Couleur', 'Farbe'),
     defaultColour: ml('Default colour', 'Couleur par défaut', 'Standardfarbe'),
     showInScene: ml(
@@ -781,16 +876,10 @@ export const MSG = {
     done: ml('Done', 'Terminer', 'Fertig'),
     tools: ml('Tools', 'Outils', 'Werkzeuge'),
     toolSelect: ml('Select and move', 'Sélectionner et déplacer', 'Auswählen und verschieben'),
-    toolMarkers: ml('Placement markers', "Repères d'implantation", 'Platzierungsmarken'),
     selectHint: ml(
       'Click a symbol to set it up, drag it to move it',
       'Cliquez sur un symbole pour le régler, glissez-le pour le déplacer',
       'Symbol anklicken zum Einstellen, ziehen zum Verschieben'
-    ),
-    markersHint: ml(
-      'Click the floor to add a marker, drag a marker to move it, click it to rename or delete it',
-      'Cliquez sur le sol pour ajouter un repère, glissez un repère pour le déplacer, cliquez dessus pour le renommer ou le supprimer',
-      'Auf den Boden klicken fügt eine Marke hinzu, ziehen verschiebt sie, anklicken benennt sie um oder löscht sie'
     ),
     tabSymbol: ml('Symbol', 'Symbole', 'Symbol'),
     tabAtelier: ml('Atelier', 'Atelier', 'Werkstatt'),
@@ -805,7 +894,6 @@ export const MSG = {
       'Cliquez sur un symbole dans la scène pour afficher ses réglages.',
       'Klicken Sie in der Szene auf ein Symbol, um seine Einstellungen anzuzeigen.'
     ),
-    placement: ml('Placement and appearance', 'Placement et apparence', 'Platzierung und Aussehen'),
     stateData: ml('State and data', 'État et données', 'Zustand und Daten'),
     mapping: ml('State mapping', "Mapping d'état", 'Zustandszuordnung'),
     editState: ml('Edit state and data…', 'Modifier état et données…', 'Zustand und Daten bearbeiten…'),
@@ -1232,9 +1320,9 @@ function timeOf(iso: string): string {
 export function lockHolderMsg(user: string, since: string): string {
   const t = timeOf(since);
   return localize(ml(
-    `${user || 'Someone'} is editing this atelier${t ? ` since ${t}` : ''}: edit mode and markers are theirs until they leave them.`,
-    `${user || 'Quelqu’un'} modifie cet atelier${t ? ` depuis le ${t}` : ''} : le mode édition et les repères lui sont réservés jusqu’à ce qu’il en sorte.`,
-    `${user || 'Jemand'} bearbeitet diese Werkstatt${t ? ` seit ${t}` : ''}: Bearbeitungsmodus und Marken bleiben ihm vorbehalten, bis er sie verlässt.`
+    `${user || 'Someone'} is editing this atelier${t ? ` since ${t}` : ''}: edit mode is theirs until they leave it.`,
+    `${user || 'Quelqu’un'} modifie cet atelier${t ? ` depuis le ${t}` : ''} : le mode édition lui est réservé jusqu’à ce qu’il en sorte.`,
+    `${user || 'Jemand'} bearbeitet diese Werkstatt${t ? ` seit ${t}` : ''}: Der Bearbeitungsmodus bleibt dieser Person vorbehalten, bis sie ihn verlässt.`
   ));
 }
 
@@ -1277,4 +1365,29 @@ export function confirmDeleteViewMsg(name: string, everyone: boolean): string {
       ? ml(`Delete the view « ${name} » for everyone?`, `Supprimer la vue « ${name} » pour tous ?`, `Ansicht « ${name} » für alle löschen?`)
       : ml(`Delete the view « ${name} »?`, `Supprimer la vue « ${name} » ?`, `Ansicht « ${name} » löschen?`)
   );
+}
+
+/** « 3 machines », « 1 machine ». */
+export function machineCountMsg(n: number): string {
+  const s = n > 1 ? 's' : '';
+  return localize(ml(`${n} machine${n === 1 ? '' : 's'}`, `${n} machine${s}`, `${n} Maschine${n === 1 ? '' : 'n'}`));
+}
+
+/** The machines whose rectangles overlap, counted in the layout panel. */
+export function overlapMsg(n: number): string {
+  return localize(ml(`${n} symbols overlap.`, `${n} symboles se chevauchent.`, `${n} Symbole überlappen sich.`));
+}
+
+/** « Position from the corner of the zone « Usinage » ». */
+export function fromZoneMsg(zone: string): string {
+  return localize(ml(
+    `From the corner of the zone « ${zone} ».`,
+    `Depuis le coin de la zone « ${zone} ».`,
+    `Von der Ecke der Zone « ${zone} » aus.`
+  ));
+}
+
+/** Confirm-delete message for several symbols (plain string). */
+export function confirmDeleteSymbolsMsg(n: number): string {
+  return localize(ml(`Delete these ${n} symbols?`, `Supprimer ces ${n} symboles ?`, `Diese ${n} Symbole löschen?`));
 }

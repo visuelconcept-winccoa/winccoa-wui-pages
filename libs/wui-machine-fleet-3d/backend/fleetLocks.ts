@@ -4,9 +4,9 @@
 // -----------------------------------------------------------------------------
 // fleetLocks — who edits an atelier (winccoa-fra-msp-stma#402)
 // -----------------------------------------------------------------------------
-// Several people may open the same atelier. Its edit mode and its placement markers change the atelier itself, saved
+// Several people may open the same atelier. Its edit mode changes the atelier itself, saved
 // in one block: two editors at once would erase each other's work. So one person at a time edits an atelier: the
-// view asks this route for the atelier's edit lock when its edit mode or markers come on, renews it every
+// view asks this route for the atelier's edit lock when its edit mode comes on, renews it every
 // LOCK_RENEW_MS while they stay on, and gives it back when both go off. The others see who holds it.
 //
 // The lock is held in the webserver's memory, decided in one go per request (no await between reading and writing

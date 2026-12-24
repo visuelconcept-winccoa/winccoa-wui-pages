@@ -45,8 +45,6 @@ import {
   type MachineProcess,
   type MachineType,
   type PortiqueSize,
-  placeFromMarker,
-  type PlacementMarker,
   type StateMapping,
   type TrsThresholds,
   type TrsWindow
@@ -62,7 +60,6 @@ import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang
 import { MSG, localize, localizeDir, linkFallbackMsg, dashboardLinksHintMsg, machineTypeLabel } from '../i18n.js';
 import { nameTaken } from '../symbol-names.js';
 import { dashboardTicks, isProcessSlot, type DashboardDisplayEntry } from '../dashboard-lines.js';
-import { SYMBOL_SCALE_MAX, SYMBOL_SCALE_MIN, storedScale, symbolScale, type ScaledMachineDef } from '../symbol-scale.js';
 
 interface IxValueEvent {
   detail: string | number;
@@ -124,8 +121,6 @@ export class MfMachineDialog extends LitElement {
   @property({ attribute: false }) siblings: ReadonlyArray<{ id: string; name: string }> = [];
   @property({ attribute: false }) mappings: StateMapping[] = [];
   @property({ attribute: false }) thresholds: TrsThresholds[] = [];
-  /** Placement markers of the atelier, to place the machine from one (SDS 2.2 SL-IMP-02). */
-  @property({ attribute: false }) markers: PlacementMarker[] = [];
   @property({ attribute: false }) glbResources: GlbResource[] = [];
   @property({ attribute: false }) billboardResources: GlbResource[] = [];
   @property({ attribute: false }) dashboards: DashboardOption[] = [];
@@ -591,7 +586,6 @@ export class MfMachineDialog extends LitElement {
           .value=${(m.cardTags ?? []).join(', ')}
           @valueChange=${(e: IxValueEvent) => this.patchCardTags(String(e.detail))}
         ></ix-input>
-        ${this.renderMarker()}
         <div class="grid3">
           <ix-number-input
             label="X"
@@ -633,16 +627,6 @@ export class MfMachineDialog extends LitElement {
         >
           ${[...new Set([...ROTATIONS, rotation])].sort((a, b) => a - b).map((r) => html`<ix-select-item label=${`${r}°`} value=${String(r)}></ix-select-item>`)}
         </ix-select>
-        <ix-number-input
-          label=${localize(MSG.machineDialog.scaleLabel)}
-          helper-text=${localize(MSG.machineDialog.scaleHint)}
-          min=${SYMBOL_SCALE_MIN}
-          max=${SYMBOL_SCALE_MAX}
-          step="0.1"
-          .value=${symbolScale(m as ScaledMachineDef)}
-          @valueChange=${(e: IxValueEvent) =>
-            this.patch({ symbolScale: storedScale(Number(e.detail)) } as Partial<ScaledMachineDef>)}
-        ></ix-number-input>
         <div class="color-field">
           <span class="color-label">${localizeDir(MSG.machineDialog.colour)}</span>
           <div class="color-controls">
@@ -1080,49 +1064,6 @@ export class MfMachineDialog extends LitElement {
     if (a.mlfb) parts.push(a.mlfb);
     if (a.area) parts.push(a.area);
     return parts.join(' · ');
-  }
-
-  /** Placed from a marker: its choice and the offset, the position following from them. */
-  private renderMarker(): TemplateResult {
-    if (this.markers.length === 0) return html``;
-    const m = this.working;
-    const marker = this.markers.find((k) => k.id === m.markerId);
-    return html`
-      <div class="grid3">
-        <ix-select
-          label=${localize(MSG.markers.placeFrom)}
-          .value=${marker?.id ?? ''}
-          @valueChange=${(e: IxValueEvent) => this.bindMarker(String(e.detail))}
-        >
-          <ix-select-item label=${localize(MSG.markers.noMarker)} value=""></ix-select-item>
-          ${this.markers.map((k) => html`<ix-select-item label=${k.label} value=${k.id}></ix-select-item>`)}
-        </ix-select>
-        ${marker
-          ? html`<ix-number-input
-                label=${localize(MSG.markers.offsetX)}
-                .value=${Math.round((m.x - marker.x) * 10) / 10}
-                @valueChange=${(e: IxValueEvent) => this.patch(placeFromMarker(m, marker, Number(e.detail) || 0, m.z - marker.z))}
-              ></ix-number-input>
-              <ix-number-input
-                label=${localize(MSG.markers.offsetZ)}
-                .value=${Math.round((m.z - marker.z) * 10) / 10}
-                @valueChange=${(e: IxValueEvent) => this.patch(placeFromMarker(m, marker, m.x - marker.x, Number(e.detail) || 0))}
-              ></ix-number-input>`
-          : ''}
-      </div>
-    `;
-  }
-
-  /** Bind the machine to a marker (placed on it, no offset) or free it (position kept). */
-  private bindMarker(id: string): void {
-    const marker = this.markers.find((k) => k.id === id);
-    if (marker) {
-      this.patch(placeFromMarker(this.working, marker, 0, 0));
-    } else {
-      const free = { ...this.working };
-      delete free.markerId;
-      this.working = free;
-    }
   }
 
   private renderProduction(): TemplateResult {

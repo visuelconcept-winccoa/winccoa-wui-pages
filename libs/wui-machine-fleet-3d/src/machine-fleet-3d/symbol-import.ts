@@ -19,6 +19,7 @@
  */
 import { NO_DATA_STATE, type MachineDef, type StateMapping } from '@visuelconcept-winccoa/wui-fleet-core/types.js';
 import { MACHINE_TYPE_LABEL } from './machine-type-labels.js';
+import { newSymbol } from './layout/footprint.js';
 import { uniqueName } from './symbol-names.js';
 
 /** The `format` of a workcenter's export (winccoa-fra-msp-stma#337). */
@@ -135,7 +136,7 @@ export function conflictOf(def: MachineDef, existing: readonly MachineDef[]): Ma
  * Fields of the symbol in place that a replacement keeps: where it is, whether it is still to place, and its
  * bubble's place and size (winccoa-fra-msp-stma#371).
  */
-const POSITION_FIELDS = ['x', 'y', 'z', 'rotationY', 'markerId', 'bubbleOffset', 'bubbleSize', 'bubbleScale', 'toPlace'] as const;
+const POSITION_FIELDS = ['x', 'y', 'z', 'rotationY', 'footprint', 'markerId', 'bubbleOffset', 'bubbleSize', 'bubbleScale', 'toPlace'] as const;
 
 /**
  * Fields a workcenter's export defines (winccoa-fra-msp-stma#337): the machine's data — its state and the inputs of
@@ -223,9 +224,7 @@ export function applyImport(
   let focus: string | null = null;
   for (const [n, src] of imp.add.entries()) {
     const id = src.id && !out.some((m) => m.id === src.id) ? src.id : `machine-${stamp}-${n}`;
-    const def: MachineDef = { ...src, id, name: uniqueName(src.name, out), x: 0, z: 0, toPlace: true };
-    delete def.markerId;
-    delete def.bubbleOffset;
+    const def = newSymbol(src, id, uniqueName(src.name, out));
     out = [...out, def];
     focus ??= id;
   }

@@ -2,75 +2,41 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * Placement markers drawn as location pins: HTML overlay elements projected from their floor
- * point, the same size on screen whatever the zoom or the building's size (a 3D object sized in
- * metres was tiny on a large building seen whole, and read as one more column).
- *
- * The pins show only while the view's markers button is on (they are placement guides, #58), whatever edit mode
- * (winccoa-fra-msp-stma#379). Shown, a pin is dragged on the floor; a click without moving asks to edit it (rename /
- * delete, by the page); a click on the floor away from any machine adds one there (`floorPointAt`, asked by the scene
- * controller), as many as wanted while they are shown.
+ * The placement markers of an atelier laid out before the zones, drawn as location pins: HTML overlay elements
+ * projected from their floor point, the same size on screen whatever the zoom. They are only looked at, with the
+ * zones tool, until each one is made a zone or removed in the panel (mf-zones-panel.ts).
  */
-import { Plane, Raycaster, Vector2, Vector3, type Camera } from 'three';
+import { Vector3, type Camera } from 'three';
 import type { PlacementMarker } from '../types.js';
-
-/** Pointer travel (px) under which a press on a pin is a click, not a drag. */
-const CLICK_SLOP_PX = 4;
 
 interface PinEntry {
   marker: PlacementMarker;
   el: HTMLElement;
-  nameEl: HTMLElement;
-}
-
-export interface MarkerPinsHost {
-  /** The camera projecting the pins (orthographic in 2D). */
-  camera(): Camera;
-  /** The canvas the pointer is read against. */
-  canvas(): HTMLCanvasElement;
 }
 
 export class MarkerPins {
-  /** A pin was dropped at a new floor point (x, z) by a drag. */
-  onMove: ((id: string, x: number, z: number) => void) | null = null;
-  /** A pin was clicked (no drag): the page offers to rename or delete it. */
-  onPick: ((id: string, screenX: number, screenY: number) => void) | null = null;
-
   private entries: PinEntry[] = [];
   private visible = false;
   private readonly world = new Vector3();
-  private readonly raycaster = new Raycaster();
-  private readonly pointer = new Vector2();
-  private readonly floor = new Plane(new Vector3(0, 1, 0), 0);
-  private readonly hit = new Vector3();
 
-  constructor(
-    private readonly overlay: HTMLElement,
-    private readonly host: MarkerPinsHost
-  ) {}
+  constructor(private readonly overlay: HTMLElement) {}
 
   setMarkers(markers: readonly PlacementMarker[]): void {
-    for (const e of this.entries) e.el.remove();
-    this.entries = markers.map((m) => this.createEntry(m));
+    this.dispose();
+    this.entries = markers.map((marker) => {
+      const el = pinElement(marker.label);
+      el.style.display = 'none';
+      this.overlay.appendChild(el);
+      return { marker, el };
+    });
   }
 
-  /** Shown while the view's markers button is on (#379). */
   setVisible(on: boolean): void {
     this.visible = on;
-    for (const e of this.entries) e.el.style.display = on ? '' : 'none';
+    if (!on) for (const e of this.entries) e.el.style.display = 'none';
   }
 
-  get shown(): boolean {
-    return this.visible;
-  }
-
-  /** The floor point under a click, to the tenth of a metre, where a new marker goes (#379); none off the floor. */
-  floorPointAt(e: MouseEvent): { x: number; z: number } | null {
-    const p = this.floorAt(e);
-    return p ? { x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 } : null;
-  }
-
-  /** Project every pin onto the screen (every frame). */
+  /** Project every pin onto the screen. */
   update(camera: Camera, width: number, height: number): void {
     if (!this.visible) return;
     for (const e of this.entries) {
@@ -88,47 +54,6 @@ export class MarkerPins {
     for (const e of this.entries) e.el.remove();
     this.entries = [];
   }
-
-  private createEntry(marker: PlacementMarker): PinEntry {
-    const el = pinElement(marker.label);
-    el.style.display = this.visible ? '' : 'none';
-    const entry: PinEntry = { marker: { ...marker }, el, nameEl: el.querySelector('.mf-pin__name') as HTMLElement };
-    el.addEventListener('pointerdown', (e) => this.startDrag(entry, e));
-    this.overlay.appendChild(el);
-    return entry;
-  }
-
-  private startDrag(entry: PinEntry, down: PointerEvent): void {
-    if (down.button !== 0) return;
-    down.stopPropagation();
-    down.preventDefault();
-    let moved = false;
-    const move = (e: PointerEvent): void => {
-      if (!moved && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < CLICK_SLOP_PX) return;
-      moved = true;
-      const p = this.floorAt(e);
-      if (!p) return;
-      entry.marker.x = p.x;
-      entry.marker.z = p.z;
-    };
-    const up = (e: PointerEvent): void => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      if (moved) this.onMove?.(entry.marker.id, entry.marker.x, entry.marker.z);
-      else this.onPick?.(entry.marker.id, e.clientX, e.clientY);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-  }
-
-  /** The floor point (y = 0) under the pointer, if any. */
-  private floorAt(e: MouseEvent): Vector3 | null {
-    const rect = this.host.canvas().getBoundingClientRect();
-    this.pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-    this.raycaster.setFromCamera(this.pointer, this.host.camera());
-    return this.raycaster.ray.intersectPlane(this.floor, this.hit);
-  }
-
 }
 
 /** A pin: the location icon, its tip on the anchor, and the marker's name beside it. */

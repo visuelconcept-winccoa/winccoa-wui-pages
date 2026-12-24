@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /**
- * The panel of the edit mode, laid over the scene: vertical tabs (symbol, atelier, display, library, file) and, in each,
- * sections that fold. Docked left or right, resized by its inner edge, closed and opened by its tabs. What is simple is
+ * The panel of the edit mode, laid over the scene: vertical tabs (symbol, layout, zones, atelier, display, library, file) and,
+ * in each, sections that fold. Docked left or right, resized by its inner edge, closed and opened by its tabs. What is simple is
  * edited here and shown at once in the scene; the dense editors stay large dialogs, opened from here.
  *
  * Keeps nothing but the sections folded: the atelier view owns the data and the panel's place (`prefs`). Events (none
  * bubbles): `wui:panel` ({ prefs, done }: `done` false while the edge is dragged), `wui:rename` (name), `wui:building` and
- * `wui:symbol-patch` (the changed properties), `wui:animation` and `wui:try` (mf-state-animations.ts), `wui:symbol-dialog` (tab of the dialog), `wui:command` ({@link EditCommand}).
+ * `wui:symbol-patch` (the changed properties), `wui:animation` and `wui:try` (mf-state-animations.ts), `wui:symbol-dialog` (tab of the dialog), `wui:command` ({@link EditCommand}),
+ * `wui:layout` (mf-layout-panel.ts) and `wui:zones` (mf-zones-panel.ts).
  */
 import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
 import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang-string.js';
@@ -21,11 +22,13 @@ import {
   type EditPanelPrefs,
   type EditPanelTab
 } from '@visuelconcept-winccoa/wui-fleet-core/user-views.js';
-import { DEFAULT_BUILDING, type BuildingConfig, type GlbResource, type MachineDef, type StateAnimation, type StateDef, type StateMapping } from '../types.js';
+import { DEFAULT_BUILDING, type BuildingConfig, type GlbResource, type MachineDef, type PlacementMarker, type StateAnimation, type StateDef, type StateMapping, type Zone } from '../types.js';
 import { MSG, localize, localizeDir } from '../i18n.js';
 import './mf-building-form.js';
+import './mf-layout-panel.js';
 import './mf-state-animations.js';
 import './mf-symbol-form.js';
+import './mf-zones-panel.js';
 
 /** The GLB model of the selected symbol: its animations, and what they are for in each state. */
 export interface ModelAnimationsInfo {
@@ -49,6 +52,8 @@ export type EditCommand =
 
 const TABS: Record<EditPanelTab, MultiLangString> = {
   symbol: MSG.edit.tabSymbol,
+  layout: MSG.layout.tab,
+  zones: MSG.zones.tab,
   atelier: MSG.edit.tabAtelier,
   display: MSG.edit.tabDisplay,
   library: MSG.edit.tabLibrary,
@@ -75,6 +80,20 @@ export class MfEditPanel extends LitElement {
   @property({ attribute: false }) glbResources: GlbResource[] = [];
   @property({ attribute: false }) billboardResources: GlbResource[] = [];
   @property({ type: Boolean }) bubblesOnHover = false;
+
+  @property({ attribute: false }) zones: readonly Zone[] = [];
+  /** The zone selected in the scene or in the list. */
+  @property({ attribute: false }) zoneId: string | null = null;
+  /** Placement markers of an atelier laid out before the zones. */
+  @property({ attribute: false }) markers: readonly PlacementMarker[] = [];
+  /** The standard size of the selected symbol, and the size it takes now (m). */
+  @property({ attribute: false }) standardSize: [number, number] | null = null;
+  @property({ attribute: false }) size: [number, number] | null = null;
+  @property({ attribute: false }) gridStep = 1;
+  @property({ attribute: false }) snap = true;
+  /** How many symbols are selected together, and how many overlap another one. */
+  @property({ attribute: false }) selectedCount = 0;
+  @property({ attribute: false }) overlaps = 0;
 
   /** Sections folded (true) or unfolded (false) by the user; absent, as they open. */
   @state() private folded: Record<string, boolean> = {};
@@ -143,6 +162,23 @@ export class MfEditPanel extends LitElement {
     switch (tab) {
       case 'symbol':
         return this.renderSymbol();
+      case 'layout':
+        return html`<mf-layout-panel
+          .toPlace=${this.machines.filter((m) => m.toPlace && !m.hidden)}
+          .step=${this.gridStep}
+          .snap=${this.snap}
+          .selected=${this.selectedCount}
+          .overlaps=${this.overlaps}
+          @wui:layout=${(e: CustomEvent<unknown>) => this.emit('layout', e.detail)}
+        ></mf-layout-panel>`;
+      case 'zones':
+        return html`<mf-zones-panel
+          .zones=${this.zones}
+          .machines=${this.machines}
+          .markers=${this.markers}
+          .selected=${this.zoneId}
+          @wui:zones=${(e: CustomEvent<unknown>) => this.emit('zones', e.detail)}
+        ></mf-zones-panel>`;
       case 'atelier':
         return this.renderAtelier();
       case 'display':
@@ -161,6 +197,9 @@ export class MfEditPanel extends LitElement {
       fields=${fields}
       .machine=${m}
       .siblings=${this.machines}
+      .zones=${this.zones}
+      .standard=${this.standardSize}
+      .size=${this.size}
       @wui:symbol-patch=${(e: CustomEvent<Partial<MachineDef>>) => this.emit('symbol-patch', e.detail)}
     ></mf-symbol-form>`;
     const mapping = this.mappings.find((x) => x.id === m.stateMappingId)?.name;
@@ -168,7 +207,8 @@ export class MfEditPanel extends LitElement {
     const kpis = (m.kpiCalcs ?? []).length;
     return html`
       ${this.section('identity', MSG.machineDialog.identity, form('identity'))}
-      ${this.section('look', MSG.edit.placement, form('look'))}
+      ${this.section('place', MSG.layout.position, form('place'))}
+      ${this.section('look', MSG.machineDialog.appearance, form('look'))}
       ${this.section(
         'state',
         MSG.edit.stateData,
