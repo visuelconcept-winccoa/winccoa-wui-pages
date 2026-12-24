@@ -735,6 +735,8 @@ export interface DisplayConfig {
   zones?: boolean;
   /** The machines marked on the floor in their state's colour; absent = {@link DEFAULT_FLOOR_MARKS}. */
   floorMarks?: FloorMarks;
+  /** A curtain of light rising from each mark on the floor; absent = shown. */
+  floorCurtain?: boolean;
 }
 
 /**

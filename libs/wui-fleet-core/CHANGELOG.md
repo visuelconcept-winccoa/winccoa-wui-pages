@@ -18,7 +18,8 @@
   `clipValues` (left out of the saved document): animations of a GLB model that follow a value; `resolveMachine` resolves
   the references in `clipDps` (Machine Fleet 0.12.0).
 - **`DisplayConfig.floorMarks`** (`FloorMarks`: `off`, `faults`, `stops`; absent = `DEFAULT_FLOOR_MARKS`, `faults`): the machines
-  marked on the floor, set per atelier (Machine Fleet 0.12.0).
+  marked on the floor, set per atelier (Machine Fleet 0.12.0). **`DisplayConfig.floorCurtain`** (absent = shown): a curtain of light
+  rising from each mark.
 - **Breaking — placement markers removed**: `PlacementMarker`, `Atelier.markers`, `MachineDef.markerId`, `placeFromMarker`,
   `followMarkers`, `nextMarkerNumber`. What an atelier saved of them stays in its document, ignored.
 - **`StateMapping.normalState`**, `isNormalState`: the state a machine is expected in (absent: a producing one).
