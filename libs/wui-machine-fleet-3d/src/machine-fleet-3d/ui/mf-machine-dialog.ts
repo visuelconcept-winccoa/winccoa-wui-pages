@@ -1398,7 +1398,8 @@ export class MfMachineDialog extends LitElement {
   }
 
   private openMappings(): void {
-    this.dispatchEvent(new CustomEvent('wui:mapping', { bubbles: true, composed: true }));
+    const id = this.working?.stateMappingId;
+    this.dispatchEvent(new CustomEvent('wui:mapping', { detail: { id }, bubbles: true, composed: true }));
   }
 
   /** Empty, or the reason the name is refused: required, and unique in the atelier (#276). */

@@ -10,7 +10,7 @@
  * bubble up): `wui:panel` ({ prefs, done }: `done` false while the edge is dragged), `wui:rename` (name), `wui:building` and
  * `wui:symbol-patch` (the changed properties), `wui:animation` and `wui:try` (mf-state-animations.ts), `wui:symbol-dialog` (tab of the dialog), `wui:command` ({@link EditCommand}),
  * `wui:layout` (mf-layout-panel.ts), `wui:zones` (mf-zones-panel.ts), `wui:model-box` (mf-model-box.ts), `wui:value-animation`,
- * `wui:clip-dp` and `wui:try-value` (mf-value-animations.ts), `wui:floor-marks` (the Display tab).
+ * `wui:clip-dp` and `wui:try-value` (mf-value-animations.ts), `wui:floor-marks` and `wui:floor-curtain` (the Display tab).
  */
 import { IXCoreStyles } from '@wincc-oa/wui-shared/styles/ix-core.js';
 import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang-string.js';
@@ -96,6 +96,8 @@ export class MfEditPanel extends LitElement {
   @property({ attribute: false }) billboardResources: GlbResource[] = [];
   /** Which machines the atelier marks on the floor (`DisplayConfig.floorMarks`). */
   @property({ attribute: false }) floorMarks: FloorMarks = DEFAULT_FLOOR_MARKS;
+  /** Whether a curtain of light rises from the marks (`DisplayConfig.floorCurtain`). */
+  @property({ attribute: false }) floorCurtain = true;
 
   @property({ attribute: false }) zones: readonly Zone[] = [];
   /** The zone selected in the scene or in the list. */
@@ -338,6 +340,18 @@ export class MfEditPanel extends LitElement {
               (mode) => html`<ix-select-item label=${localize(FLOOR_MARKS[mode])} value=${mode}></ix-select-item>`
             )}
           </ix-select>
+          <div class="line">
+            <span>${localizeDir(MSG.edit.floorCurtain)}</span>
+            <ix-toggle
+              hide-text
+              aria-label=${localize(MSG.edit.floorCurtain)}
+              .checked=${this.floorCurtain}
+              ?disabled=${this.floorMarks === 'off'}
+              @checkedChange=${(e: CustomEvent<boolean>) => {
+                if (e.detail !== this.floorCurtain) this.emit('floor-curtain', e.detail);
+              }}
+            ></ix-toggle>
+          </div>
           <p class="hint">${localizeDir(MSG.edit.floorMarksHint)}</p>
           <p class="hint">${localizeDir(MSG.edit.togglesHint)}</p>`
       )}

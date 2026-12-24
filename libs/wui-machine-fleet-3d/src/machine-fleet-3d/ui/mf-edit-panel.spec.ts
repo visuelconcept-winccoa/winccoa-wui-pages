@@ -24,7 +24,7 @@ async function mount(props: object): Promise<{ el: LitElement; told: [string, un
   const el = document.createElement('mf-edit-panel') as LitElement;
   Object.assign(el, { prefs, machines: [machine, { ...machine, id: 'm2', name: 'Four 2' }] }, props);
   const told: [string, unknown][] = [];
-  for (const type of ['panel', 'rename', 'building', 'symbol-patch', 'symbol-dialog', 'command', 'animation', 'try']) {
+  for (const type of ['panel', 'rename', 'building', 'symbol-patch', 'symbol-dialog', 'command', 'animation', 'try', 'floor-curtain']) {
     el.addEventListener(`wui:${type}`, (e) => told.push([type, (e as CustomEvent).detail]));
   }
   document.body.append(el);
@@ -132,5 +132,16 @@ describe('mf-edit-panel', () => {
     const { el, told } = await mount({ prefs: { ...prefs, tab: 'atelier' }, building });
     typed(await field(el, 'mf-building-form', 'ix-slider'), 80);
     expect(told).toEqual([['building', { length: 80 }]]);
+  });
+
+  it('turns the curtain of light off and on, and not without marks', async () => {
+    const { el, told } = await mount({ prefs: { ...prefs, tab: 'display' } });
+    const toggle = el.shadowRoot?.querySelector('ix-toggle') as HTMLElement;
+    toggle.dispatchEvent(new CustomEvent('checkedChange', { detail: false }));
+    toggle.dispatchEvent(new CustomEvent('checkedChange', { detail: true }));
+    expect(told).toEqual([['floor-curtain', false]]);
+    Object.assign(el, { floorMarks: 'off' });
+    await el.updateComplete;
+    expect(toggle.hasAttribute('disabled')).toBe(true);
   });
 });

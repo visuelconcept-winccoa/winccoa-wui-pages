@@ -238,6 +238,9 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   whether it plays its run animation, the floor mark, the name tag and the row of the symbol list take the colour, label and
   producing states of the machine's own mapping (`stateMappingId`, else the atelier's first). Before, one map merged from every
   mapping of the atelier (the first mapping winning a key) coloured them all; the statistics (`fleetStats`) still read it.
+  The state mappings dialog opens on the mapping in question (`initialId`: the symbol's, from its dialog; from the edit
+  panel the selected symbol's, else the most used) and its selector counts the machines of each (`usage`, `mappingItemLabel`):
+  an atelier may keep a mapping no machine uses, whose colours are not the ones shown.
 - **Symbol list by zone** (`machine-groups.ts`, `ui/mf-config-panel.ts`, 0.12.0): with zones, the list is one section per
   zone holding a machine (`zoneOf`), in the zones' order, then `NO_ZONE` (no zone, to place included); each group keeps the
   list's order (disconnected, then by severity) and its `fleetStats` in its header. Folded groups: the viewer's own, per atelier
@@ -246,13 +249,16 @@ DP and type provisioning/CRUD via the backend's **PARA REST API** (see Backend),
   of their mapping's normal state (`abnormal`, default: `StateMapping.normalState`, none set — out of production,
   `isNormalState`), or in a fault (`faults`), or none (`off`), get a mark on the floor in the colour their own mapping gives
   their state (`machineStateLook`) — a band 0.15 m off the symbol's rectangle, 0.42 m wide, rounded, striped at 45°
-  in the state's colour and black like a safety tape (stripes blended by `fwidth` where finer than a pixel), and a 0.7 m glow. Per atelier, Display tab;
+  in the state's colour and black like a safety tape (stripes blended by `fwidth` where finer than a pixel), a 0.7 m glow, and a
+  curtain of light 2 m high rising from the band's middle line, fading upwards (`DisplayConfig.floorCurtain`, absent = shown): a
+  second `InstancedMesh`, a strip around a rounded rectangle placed by the shader from each mark's half-size. Per atelier, Display tab;
   not a viewer's own toggle. None in edit mode (the floor shows the layout), nor for a machine hidden, filtered out, to place or
   not connected.
   - One `InstancedMesh` with a small shader: one draw call whatever the number; the models are not touched (no material
     cloned, no emissive blinking that would fight the PBR light and the state colours of the tags).
-  - A new mark (or one for another state) pulses `PULSE_SECONDS` (12 s), then stays still: the tick draws on only while one
-    pulses, the view then draws on demand again. In the first 3 s after the machines are set the marks are not new — the first
+  - A new mark (or one for another state) pulses `PULSE_SECONDS` (12 s), then stays still; the mark of a machine in a fault
+    (`isFaultState`) breathes as long as it lasts (`BREATH_PERIOD` 2 s, its phase counted on the CPU, `breath`). The tick
+    draws on, at `ANIM_FPS`, only while one pulses or a fault is marked; else the view draws on demand again. In the first 3 s after the machines are set the marks are not new — the first
     live values would make them all pulse at opening.
   - The shader's clock counts from the last update of the marks (float32 precision in a view left open for weeks).
 - **Model box** (`layout/model-box.ts`, `Atelier.modelBoxes`, 0.12.0): what of a model is clicked and laid out — a door that

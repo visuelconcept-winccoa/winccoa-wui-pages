@@ -36,8 +36,9 @@ before opens as it was: nothing moves or changes size until it is asked for.
   it at any point. A new value is reached smoothly; the view draws only while it moves. While it has a value, it alone
   moves its parts: the run animation may move them too (an arc that blinks follows the current where it is known).
 - **Floor marking** (Display tab, `DisplayConfig.floorMarks`): under each machine out of its normal state — or in a fault, or none —
-  a band around it like a factory's safety tape — stripes of its state's colour and black, rounded corners — and a faint glow; a
-  new one pulses a few seconds, its stripes running, then stays still. Readable on a light floor as on a dark one, seen from
+  a band around it like a factory's safety tape — stripes of its state's colour and black, rounded corners — a glow, and a
+  curtain of light rising from the band and fading upwards, seen from afar and over the machine (« Curtain of light », on by
+  default). A new one pulses a few seconds, its stripes running, then stays still; a fault's breathes as long as it lasts. Readable on a light floor as on a dark one, seen from
   afar and through the roof's gaps, without hiding the model. Not shown in edit mode, nor for a machine not connected.
 - **Placement markers are gone**, and the conversion of an old atelier's markers into zones with them: what an atelier saved of
   them is ignored, its machines do not move. The symbol's « Marker (e.g. C7) » field is now « Location (e.g. C7) »: it always was a
@@ -45,6 +46,9 @@ before opens as it was: nothing moves or changes size until it is asked for.
 - **States shown with each machine's own mapping**: the LED of a GLB model and its run animation, the floor mark, the name tag
   and the symbol list take the colours and states of the machine's state mapping — no longer those of whichever mapping of the
   atelier named the state first.
+- **State mappings dialog opens on the machine's mapping**: from a symbol (« Manage state mappings ») on its own mapping, from the
+  Display tab on the selected symbol's or else the one driving the most machines — no longer always the first, which may drive
+  none. Each mapping in its selector tells how many machines it drives (« MES — 53 machines », « Standard — no machine »).
 - **Normal state of a state mapping** (state mappings dialog, « Normal state »; absent: every producing state): the floor marks
   machines out of their normal state by default (« Out of their normal state », Display tab), or the faults only, or none.
 - **Symbol list grouped by zone**: when the atelier has zones, one section per zone holding a machine, in the zones' order, the

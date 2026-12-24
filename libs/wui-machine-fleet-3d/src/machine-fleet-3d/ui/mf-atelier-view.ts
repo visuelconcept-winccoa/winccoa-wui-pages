@@ -268,6 +268,13 @@ function dashboardLabel(name: Record<string, string | undefined> | undefined, id
   return label ?? `Dashboard ${id}`;
 }
 
+/** The mapping that drives the most machines; none drives any: undefined (the dialog shows the first). */
+function mostUsedMapping(usage: Record<string, number>): string | undefined {
+  let best: string | undefined;
+  for (const [id, n] of Object.entries(usage)) if (best === undefined || n > usage[best]) best = id;
+  return best;
+}
+
 /** The symbols without what places them. */
 function withoutPlacing(machines: readonly MachineDef[]): MachineDef[] {
   return machines.map((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !PLACING.has(k))) as unknown as MachineDef);
@@ -399,6 +406,8 @@ export class MfAtelierView extends LitElement {
   private readonly reframe = new OpeningReframe();
   private reframeFrame = 0;
   @state() private mappingOpen = false;
+  /** The mapping the state mappings dialog opens on. */
+  private mappingDialogId: string | undefined;
   @state() private atelierName = '';
   @state() private confirmDeleteOpen = false;
   @state() private viewpoints: Viewpoint[] = [];
@@ -1020,6 +1029,7 @@ export class MfAtelierView extends LitElement {
         .glbResources=${this.glbResources}
         .billboardResources=${this.billboardResources}
         .floorMarks=${this.display.floorMarks ?? DEFAULT_FLOOR_MARKS}
+        .floorCurtain=${this.display.floorCurtain !== false}
         .zones=${this.zones}
         .zoneId=${this.zoneId}
         .zoneDraft=${this.typedZone()}
@@ -1045,6 +1055,7 @@ export class MfAtelierView extends LitElement {
         @wui:symbol-dialog=${(e: CustomEvent<number>) => this.selectedId && this.onEdit(this.selectedId, e.detail)}
         @wui:command=${(e: CustomEvent<EditCommand>) => this.onEditCommand(e.detail)}
         @wui:floor-marks=${(e: CustomEvent<FloorMarks>) => this.setFloorMarks(e.detail)}
+        @wui:floor-curtain=${(e: CustomEvent<boolean>) => this.setFloorCurtain(e.detail)}
       ></mf-edit-panel>
     `;
   }
@@ -1060,7 +1071,7 @@ export class MfAtelierView extends LitElement {
         this.openingOpen = true;
         break;
       case 'mappings':
-        this.mappingOpen = true;
+        this.openMappings(this.selectedMachineMapping() ?? mostUsedMapping(this.mappingUsage()));
         break;
       case 'catalog':
         this.resourcesOpen = true;
@@ -1484,7 +1495,7 @@ export class MfAtelierView extends LitElement {
             .canEdit=${this.inEdit}
             .api=${this.api}
             @wui:apply=${(e: CustomEvent<{ machine: MachineDef }>) => this.onMachineApply(e.detail.machine)}
-            @wui:mapping=${() => (this.mappingOpen = true)}
+            @wui:mapping=${(e: CustomEvent<{ id?: string }>) => this.openMappings(e.detail?.id)}
             @wui:thresholds=${() => (this.thresholdsOpen = true)}
             @wui:resources=${() => (this.resourcesOpen = true)}
             @wui:dashboardcreate=${(e: CustomEvent<{ machine: MachineDef }>) => this.onDashboardCreate(e.detail.machine)}
@@ -1495,6 +1506,8 @@ export class MfAtelierView extends LitElement {
       ${this.mappingOpen
         ? html`<mf-state-mapping-dialog
             .mappings=${this.mappings}
+            .initialId=${this.mappingDialogId}
+            .usage=${this.mappingUsage()}
             .canEdit=${this.inEdit}
             @wui:apply=${(e: CustomEvent<{ mappings: StateMapping[] }>) => this.onMappings(e.detail.mappings)}
             @wui:close=${() => (this.mappingOpen = false)}
@@ -1646,6 +1659,28 @@ export class MfAtelierView extends LitElement {
   }
 
   /** Resolve the state mapping bound to a machine (for the dashboard Gantt). */
+  /** Open the state mappings dialog on a mapping: the one of the machine it is opened for, else the first. */
+  private openMappings(id: string | undefined): void {
+    this.mappingDialogId = id;
+    this.mappingOpen = true;
+  }
+
+  /** The mapping of the symbol selected, as the scene resolves it; none selected: undefined. */
+  private selectedMachineMapping(): string | undefined {
+    const m = this.machines.find((x) => x.id === this.selectedId);
+    return m ? this.mappingFor(m).id : undefined;
+  }
+
+  /** How many machines of the atelier each mapping drives (a machine without one: the first). */
+  private mappingUsage(): Record<string, number> {
+    const usage: Record<string, number> = {};
+    for (const m of this.machines) {
+      const id = this.mappingFor(m).id;
+      usage[id] = (usage[id] ?? 0) + 1;
+    }
+    return usage;
+  }
+
   private mappingFor(m: Pick<MachineDef, 'stateMappingId'>): StateMapping {
     return (
       this.mappings.find((mp) => mp.id === m.stateMappingId) ??
@@ -2444,6 +2479,14 @@ export class MfAtelierView extends LitElement {
     this.scene?.setRoofVisible(shown.roof && !onFloor);
     this.scene?.setLabelsEnabled(!onFloor);
     this.scene?.setFloorMarks(shown.floorMarks);
+    this.scene?.setFloorCurtain(shown.floorCurtain !== false);
+  }
+
+  /** Edit panel: whether a curtain of light rises from the marks — for this atelier and everyone. */
+  private setFloorCurtain(shown: boolean): void {
+    this.display = { ...this.display, floorCurtain: shown ? undefined : false };
+    this.applyDisplay();
+    this.scheduleSave();
   }
 
   /** Edit panel: which machines are marked on the floor — for this atelier and everyone. */

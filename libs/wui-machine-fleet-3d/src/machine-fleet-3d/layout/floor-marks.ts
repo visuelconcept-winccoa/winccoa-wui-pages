@@ -41,3 +41,15 @@ export function markStarts(before: MarkStarts, marked: ReadonlyMap<string, strin
 export function pulsing(at: number, now: number): boolean {
   return now - at < PULSE_SECONDS;
 }
+
+/** Seconds of one breath of the marks of the machines in a fault: they breathe as long as the fault lasts. */
+export const BREATH_PERIOD = 2;
+
+/**
+ * How bright a fault's mark is at `now` while it breathes, 0 (dimmest) to 1, a slow cosine of the clock — counted on the
+ * CPU from a period's start, so a view left open for weeks breathes as smoothly as on its first day.
+ */
+export function breath(now: number): number {
+  const phase = (((now % BREATH_PERIOD) + BREATH_PERIOD) % BREATH_PERIOD) / BREATH_PERIOD;
+  return 0.5 + 0.5 * Math.cos(phase * 2 * Math.PI);
+}

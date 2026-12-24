@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VISUEL CONCEPT
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { PULSE_SECONDS, isMarked, markStarts, pulsing, type MarkStarts } from './floor-marks.js';
+import { BREATH_PERIOD, PULSE_SECONDS, breath, isMarked, markStarts, pulsing, type MarkStarts } from './floor-marks.js';
 import type { StateDef } from '../types.js';
 
 const RUN: StateDef = { key: 'run', label: 'Production', color: '#0f0', running: true };
@@ -50,5 +50,12 @@ describe('floor marks', () => {
   it('pulses a new mark for a while only', () => {
     expect(pulsing(100, 100 + PULSE_SECONDS - 0.1)).toBe(true);
     expect(pulsing(100, 100 + PULSE_SECONDS)).toBe(false);
+  });
+
+  it('a fault breathes from bright to dim and back, every period, whatever the clock', () => {
+    expect(breath(0)).toBeCloseTo(1);
+    expect(breath(BREATH_PERIOD / 2)).toBeCloseTo(0);
+    expect(breath(1e6 * BREATH_PERIOD + BREATH_PERIOD / 4)).toBeCloseTo(0.5);
+    expect(breath(-BREATH_PERIOD / 2)).toBeCloseTo(0);
   });
 });

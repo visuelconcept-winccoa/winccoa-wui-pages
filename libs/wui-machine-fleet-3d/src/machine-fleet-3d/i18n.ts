@@ -942,10 +942,11 @@ export const MSG = {
     floorMarksFaults: ml('In fault', 'En défaut', 'Bei Störung'),
     floorMarksAbnormal: ml('Out of their normal state', 'Hors état normal', 'Außerhalb des Normalzustands'),
     floorMarksOff: ml('None', 'Aucune', 'Keine'),
+    floorCurtain: ml('Curtain of light', 'Rideau lumineux', 'Lichtvorhang'),
     floorMarksHint: ml(
-      "A striped band on the floor in the colour of the state, like a safety tape; a new one pulses a few seconds. Not shown while you edit. A machine's normal state is set in its state mapping (none: producing).",
-      "Une bande rayée au sol de la couleur de l'état, comme un ruban de sécurité ; une nouvelle pulse quelques secondes. Masquée pendant l'édition. L'état normal d'une machine se règle dans son mapping d'état (aucun : en production).",
-      'Ein gestreiftes Band am Boden in der Farbe des Zustands, wie ein Absperrband; ein neues pulsiert einige Sekunden. Beim Bearbeiten ausgeblendet. Der Normalzustand einer Maschine wird in ihrer Zustandszuordnung festgelegt (keiner: produzierend).'
+      "A striped band on the floor in the colour of the state, like a safety tape, and a curtain of light rising from it; a new one pulses a few seconds, a fault's breathes as long as it lasts. Not shown while you edit. A machine's normal state is set in its state mapping (none: producing).",
+      "Une bande rayée au sol de la couleur de l'état, comme un ruban de sécurité, et un rideau de lumière qui en monte ; une nouvelle pulse quelques secondes, celle d'un défaut respire tant qu'il dure. Masquée pendant l'édition. L'état normal d'une machine se règle dans son mapping d'état (aucun : en production).",
+      'Ein gestreiftes Band am Boden in der Farbe des Zustands, wie ein Absperrband, und ein Lichtvorhang darüber; ein neues pulsiert einige Sekunden, das einer Störung atmet, solange sie dauert. Beim Bearbeiten ausgeblendet. Der Normalzustand einer Maschine wird in ihrer Zustandszuordnung festgelegt (keiner: produzierend).'
     ),
     libraryEmpty: ml('Nothing imported yet.', 'Rien d’importé pour le moment.', 'Noch nichts importiert.'),
     openCatalog: ml('Open the catalog…', 'Ouvrir le catalogue…', 'Katalog öffnen…'),
@@ -1401,6 +1402,12 @@ export function confirmDeleteViewMsg(name: string, everyone: boolean): string {
 export function machineCountMsg(n: number): string {
   const s = n > 1 ? 's' : '';
   return localize(ml(`${n} machine${n === 1 ? '' : 's'}`, `${n} machine${s}`, `${n} Maschine${n === 1 ? '' : 'n'}`));
+}
+
+/** A mapping in the selector of the state mappings dialog: « MES — 53 machines », « Standard — no machine ». */
+export function mappingItemLabel(name: string, n: number): string {
+  if (n > 0) return `${name} — ${machineCountMsg(n)}`;
+  return `${name} — ${localize(ml('no machine', 'aucune machine', 'keine Maschine'))}`;
 }
 
 /** The machines whose rectangles overlap, counted in the layout panel. */

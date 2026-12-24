@@ -58,6 +58,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import {
   DEFAULT_BUILDING,
   DEFAULT_STATE_MAPPINGS,
+  isFaultState,
   machineMapping,
   machineStateLook,
   type AccentConfig,
@@ -315,7 +316,7 @@ export class SceneController {
     this.boxLines.visible = false;
     this.boxLines.renderOrder = 10;
     this.scene.add(this.boxLines);
-    this.scene.add(this.marks.mesh);
+    this.scene.add(this.marks.group);
     this.tool = new LayoutTool(
       {
         canvas,
@@ -743,6 +744,12 @@ export class SceneController {
     this.invalidate();
   }
 
+  /** Whether a curtain of light rises from each mark on the floor (`DisplayConfig.floorCurtain`). */
+  setFloorCurtain(shown: boolean): void {
+    this.marks.setCurtains(shown);
+    this.invalidate();
+  }
+
   /** Which machines are marked on the floor (`DisplayConfig.floorMarks`). */
   setFloorMarks(mode: FloorMarks | undefined): void {
     if (mode === this.floorMarks) return;
@@ -765,7 +772,7 @@ export class SceneController {
         const look = machineStateLook(this.mappings, m);
         if (!isMarked(this.floorMarks, look.def, look.offline, machineMapping(this.mappings, m).normalState)) continue;
         marked.set(m.id, m.state);
-        marks.push({ id: m.id, rect: symbolRect(m, this.native(m)), color: look.color });
+        marks.push({ id: m.id, rect: symbolRect(m, this.native(m)), color: look.color, fault: Boolean(look.def && isFaultState(look.def)) });
       }
     }
     this.markStarts = markStarts(this.markStarts, marked, now, now - this.marksFrom > MARKS_SETTLE_S);
@@ -1494,8 +1501,8 @@ export class SceneController {
       for (const instance of moving) instance.advance(dt);
       // The moving parts' shadows are not drawn again: the shadow map stays as it was.
       if (moving.length > 0) this.dirty = true;
-      // A new mark pulses: drawn at the same pace while it does.
-      if (this.marks.pulsing(now / 1000)) this.dirty = true;
+      // A new mark pulses, a fault's breathes: drawn at the same pace while it does.
+      if (this.marks.animating(now / 1000)) this.dirty = true;
     }
     if (this.dirty) this.renderFrame();
   }

@@ -50,7 +50,7 @@ import {
   type ConditionView
 } from '../mapping-edit.js';
 import { overlayClicked, overlayDown } from '@visuelconcept-winccoa/wui-fleet-core/ui/overlay-dismiss.js';
-import { MSG, localize, localizeDir } from '../i18n.js';
+import { MSG, localize, localizeDir, mappingItemLabel } from '../i18n.js';
 import type { MultiLangString } from '@wincc-oa/wui-models/interfaces/multi-lang-string.js';
 
 /** Value of the normal-state select for "every producing state" (no state key starts with `@`). */
@@ -65,11 +65,17 @@ export class MfStateMappingDialog extends LitElement {
   static override readonly styles = [IXCoreStyles, dialogStyles(), extraStyles()];
 
   @property({ attribute: false }) mappings: StateMapping[] = [];
+  /** The mapping shown first: the one of the machine the dialog is opened for. Absent or unknown: the first. */
+  @property({ attribute: false }) initialId: string | undefined;
+  /** How many machines each mapping drives, by id: told in the selector, so the one that colours them is found. */
+  @property({ attribute: false }) usage: Record<string, number> = {};
   /** When false, the dialog is view-only: saving is disabled. */
   @property({ type: Boolean }) canEdit = true;
 
   @state() private working: StateMapping[] = [];
   @state() private selected = 0;
+  /** The dialog has shown its first mappings: initialId is no longer read. */
+  private opened = false;
   /** Input whose typed key is refused (index, -1 none): the key stays as it was. */
   @state() private badInput = -1;
 
@@ -97,7 +103,10 @@ export class MfStateMappingDialog extends LitElement {
   protected override willUpdate(changed: PropertyValues): void {
     if (changed.has('mappings')) {
       this.working = structuredClone(this.mappings);
-      this.selected = Math.min(this.selected, Math.max(0, this.working.length - 1));
+      // The first mappings received: open on the machine's own.
+      const initial = this.opened ? -1 : this.working.findIndex((m) => m.id === this.initialId);
+      this.opened = true;
+      this.selected = initial !== -1 ? initial : Math.min(this.selected, Math.max(0, this.working.length - 1));
     }
   }
 
@@ -110,7 +119,7 @@ export class MfStateMappingDialog extends LitElement {
           @valueChange=${(e: IxValueEvent) => this.selectById(String(e.detail))}
         >
           ${this.working.map(
-            (mp) => html`<ix-select-item label=${mp.name} value=${mp.id}></ix-select-item>`
+            (mp) => html`<ix-select-item label=${mappingItemLabel(mp.name, this.usage[mp.id] ?? 0)} value=${mp.id}></ix-select-item>`
           )}
         </ix-select>
         <ix-button variant="secondary" @click=${this.addMapping}>
